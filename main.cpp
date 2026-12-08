@@ -1,6 +1,7 @@
 #include "core/vulkan.hpp"
 #include "gui/hud.hpp"
 #include "world/world.hpp"
+#include "world/raycast.hpp"
 
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -60,24 +61,12 @@ struct Camera {
         const glm::vec3 rgt = right();
 
         glm::vec3 wishDir{0.0f};
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
-            wishDir += flatFwd;
-        }
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
-            wishDir -= flatFwd;
-        }
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
-            wishDir += rgt;
-        }
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
-            wishDir -= rgt;
-        }
-        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
-            wishDir.y += 1.0f;
-        }
-        if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) {
-            wishDir.y -= 1.0f;
-        }
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) wishDir += flatFwd;
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) wishDir -= flatFwd;
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) wishDir += rgt;
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) wishDir -= rgt;
+        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) wishDir.y += 1.0f;
+        if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) wishDir.y -= 1.0f;
 
         if (glm::length(wishDir) > 0.0001f) {
             wishDir = glm::normalize(wishDir);
@@ -88,7 +77,6 @@ struct Camera {
             const float stopAlpha = 1.0f - std::exp(-damping * dt);
             velocity += (glm::vec3(0.0f) - velocity) * stopAlpha;
         }
-
         pos += velocity * dt;
     }
 };
@@ -97,10 +85,12 @@ struct AppContext {
     core::VulkanRenderer* renderer = nullptr;
     Camera* camera = nullptr;
     bool* debugVisible = nullptr;
-    bool rightMouseDown = false;
+    bool cursorCaptured = true;
     bool hasLastCursor = false;
     double lastX = 0.0;
     double lastY = 0.0;
+    bool breakRequested = false;
+    bool placeRequested = false;
 };
 
 void framebufferResizeCallback(GLFWwindow* window, int width, int height) {
@@ -112,43 +102,40 @@ void framebufferResizeCallback(GLFWwindow* window, int width, int height) {
 
 void keyCallback(GLFWwindow* window, int key, int, int action, int) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
-    if (!ctx || !ctx->debugVisible) {
-        return;
-    }
+    if (!ctx) return;
+
     if (key == GLFW_KEY_F3 && action == GLFW_PRESS) {
-        *ctx->debugVisible = !(*ctx->debugVisible);
+        if (ctx->debugVisible) *ctx->debugVisible = !(*ctx->debugVisible);
+    }
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+        ctx->cursorCaptured = false;
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     }
 }
 
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
-    if (!ctx) {
+    if (!ctx) return;
+
+    if (!ctx->cursorCaptured && action == GLFW_PRESS) {
+        ctx->cursorCaptured = true;
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        ctx->hasLastCursor = false;
         return;
     }
 
-    if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-        if (action == GLFW_PRESS) {
-            ctx->rightMouseDown = true;
-            ctx->hasLastCursor = false;
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        } else if (action == GLFW_RELEASE) {
-            ctx->rightMouseDown = false;
-            ctx->hasLastCursor = false;
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        }
+    if (ctx->cursorCaptured && action == GLFW_PRESS) {
+        if (button == GLFW_MOUSE_BUTTON_LEFT) ctx->breakRequested = true;
+        if (button == GLFW_MOUSE_BUTTON_RIGHT) ctx->placeRequested = true;
     }
 }
 
 void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
-    if (!ctx || !ctx->camera || !ctx->rightMouseDown) {
-        return;
-    }
+    if (!ctx || !ctx->camera || !ctx->cursorCaptured) return;
 
     if (!ctx->hasLastCursor) {
-        ctx->lastX = xpos;
-        ctx->lastY = ypos;
-        ctx->hasLastCursor = true;
+        ctx->lastX = xpos; ctx->lastY = ypos; ctx->hasLastCursor = true;
         return;
     }
 
@@ -159,10 +146,7 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
 
     ctx->camera->targetYaw += static_cast<float>(dx) * ctx->camera->sensitivity;
     ctx->camera->targetPitch = std::clamp(
-        ctx->camera->targetPitch + static_cast<float>(dy) * ctx->camera->sensitivity,
-        -89.0f,
-        89.0f
-    );
+        ctx->camera->targetPitch + static_cast<float>(dy) * ctx->camera->sensitivity, -89.0f, 89.0f);
 }
 
 std::string getShaderDirectory() {
@@ -185,9 +169,7 @@ std::string queryCpuName() {
         if (RegQueryValueExA(hKey, "ProcessorNameString", nullptr, nullptr, reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS) {
             RegCloseKey(hKey);
             std::string s(buf);
-            while (!s.empty() && s.front() == ' ') {
-                s.erase(s.begin());
-            }
+            while (!s.empty() && s.front() == ' ') s.erase(s.begin());
             return s.empty() ? "CPU" : s;
         }
         RegCloseKey(hKey);
@@ -200,16 +182,15 @@ std::string queryCpuName() {
 
 int main() {
     try {
-        if (!glfwInit()) {
-            throw std::runtime_error("Failed to initialize GLFW");
-        }
-
+        if (!glfwInit()) throw std::runtime_error("Failed to initialize GLFW");
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         GLFWwindow* window = glfwCreateWindow(INITIAL_WIDTH, INITIAL_HEIGHT, "Voxel Game", nullptr, nullptr);
         if (!window) {
             glfwTerminate();
             throw std::runtime_error("Failed to create GLFW window");
         }
+
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
         world::World world(2, 2);
         world.generateTerrain();
@@ -224,7 +205,7 @@ int main() {
 
         Camera camera;
         bool debugVisible = false;
-        AppContext ctx{&renderer, &camera, &debugVisible, false, false, 0.0, 0.0};
+        AppContext ctx{&renderer, &camera, &debugVisible, true, false, 0.0, 0.0, false, false};
 
         glfwSetWindowUserPointer(window, &ctx);
         glfwSetFramebufferSizeCallback(window, framebufferResizeCallback);
@@ -258,11 +239,36 @@ int main() {
 
             camera.update(window, dt);
 
-            const VkExtent2D ext = renderer.swapchainExtent();
-            const float activeAspect = (ext.width > 0 && ext.height > 0) ? static_cast<float>(ext.width) / static_cast<float>(ext.height) : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
+            const world::RaycastResult hit = world::raycastWorld(world, camera.pos, camera.forward(), 8.0f);
 
+            if (ctx.breakRequested) {
+                ctx.breakRequested = false;
+                if (hit.hit) {
+                    world.setBlock(hit.bx, hit.by, hit.bz, world::BlockType::Air);
+                    world.remeshDirtyChunks();
+                }
+            }
+            if (ctx.placeRequested) {
+                ctx.placeRequested = false;
+                if (hit.hit) {
+                    int px = hit.bx + hit.nx, py = hit.by + hit.ny, pz = hit.bz + hit.nz;
+                    glm::ivec3 camVoxel(static_cast<int>(std::floor(camera.pos.x)), static_cast<int>(std::floor(camera.pos.y)), static_cast<int>(std::floor(camera.pos.z)));
+                    if (glm::ivec3(px, py, pz) != camVoxel) {
+                        world.setBlock(px, py, pz, world::BlockType::Stone);
+                        world.remeshDirtyChunks();
+                    }
+                }
+            }
+
+            glm::vec4 highlight(0.0f);
+            if (hit.hit) {
+                highlight = glm::vec4(static_cast<float>(hit.bx), static_cast<float>(hit.by), static_cast<float>(hit.bz), 1.0f);
+            }
+
+            const VkExtent2D ext = renderer.swapchainExtent();
+            const float aspect = (ext.width > 0 && ext.height > 0) ? static_cast<float>(ext.width) / static_cast<float>(ext.height) : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
             const glm::mat4 view = glm::lookAt(camera.pos, camera.pos + camera.forward(), glm::vec3(0.0f, 1.0f, 0.0f));
-            glm::mat4 proj = glm::perspective(glm::radians(65.0f), activeAspect, 0.1f, 300.0f);
+            glm::mat4 proj = glm::perspective(glm::radians(65.0f), aspect, 0.1f, 300.0f);
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 
@@ -281,7 +287,9 @@ int main() {
             metrics.camY = camera.pos.y;
             metrics.camZ = camera.pos.z;
 
-            renderer.drawFrame(viewProj, camera.pos, world, metrics);
+            renderer.drawFrame(viewProj, camera.pos, world, metrics, highlight);
+
+            world.clearPendingUpdates();
         }
 
         renderer.waitIdle();
@@ -291,6 +299,5 @@ int main() {
         std::cerr << "[FATAL] " << e.what() << std::endl;
         return EXIT_FAILURE;
     }
-
     return EXIT_SUCCESS;
 }

@@ -14,15 +14,14 @@
 
 namespace core {
 
-struct CullPushConstants {
-    glm::mat4 viewProj;
-    glm::vec4 camPosAndEnableView;
-    glm::vec4 screenParams;
-};
-
 struct ChunkPushConstants {
     glm::mat4 viewProj;
     glm::vec4 chunkOriginAndSun;
+};
+
+struct HighlightPushConstants {
+    glm::mat4 viewProj;
+    glm::vec4 blockMin;
 };
 
 struct MaterialTableUbo {
@@ -42,7 +41,8 @@ public:
         const glm::mat4& viewProj,
         const glm::vec3& camPos,
         const world::World& world,
-        gui::DebugMetrics& metrics
+        gui::DebugMetrics& metrics,
+        const glm::vec4& highlightBlock
     );
     void waitIdle();
     void onResize(uint32_t width, uint32_t height);
@@ -84,6 +84,22 @@ private:
 
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
 
+    VkDescriptorSetLayout worldDescLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool worldDescPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet worldDescSet_ = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout computeDescLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool computeDescPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet computeDescSet_ = VK_NULL_HANDLE;
+    VkPipelineLayout computePipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline computePipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout highlightDescLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout highlightPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline highlightPipeline_ = VK_NULL_HANDLE;
+
     VkImage hizImage_ = VK_NULL_HANDLE;
     VkDeviceMemory hizImageMemory_ = VK_NULL_HANDLE;
     VkImageView hizView_ = VK_NULL_HANDLE;
@@ -96,18 +112,6 @@ private:
     VkDescriptorSet hizBuildDescSet_ = VK_NULL_HANDLE;
     VkPipelineLayout hizBuildPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline hizBuildPipeline_ = VK_NULL_HANDLE;
-
-    VkDescriptorSetLayout worldDescLayout_ = VK_NULL_HANDLE;
-    VkDescriptorPool worldDescPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet worldDescSet_ = VK_NULL_HANDLE;
-    VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
-
-    VkDescriptorSetLayout computeDescLayout_ = VK_NULL_HANDLE;
-    VkDescriptorPool computeDescPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet computeDescSet_ = VK_NULL_HANDLE;
-    VkPipelineLayout computePipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline computePipeline_ = VK_NULL_HANDLE;
 
     std::vector<VkFramebuffer> framebuffers_;
 
@@ -153,13 +157,12 @@ private:
     void createSwapchain();
     void createImageViews();
     void createDepthResources();
-    void createHiZResources();
-    void destroyHiZResources();
-    void createHiZBuildPipeline();
-    void recordHiZBuild(VkCommandBuffer cmd);
     void createRenderPass();
     void createWorldDescriptorsAndPipeline();
     void createComputeDescriptorsAndPipeline();
+    void createHiZResources();
+    void createHiZBuildPipeline();
+    void createHighlightPipeline();
     void createFramebuffers();
     void createCommandPoolAndBuffers();
     void createSyncObjects();
@@ -169,6 +172,7 @@ private:
     void updateMaterialTable();
     void collectRetiredBuffers(bool forceAll);
     void destroyAllWorldBuffers();
+    void destroyHiZResources();
 
     void cleanupSwapchain();
     void recreateSwapchain();
@@ -182,11 +186,14 @@ private:
         VkDeviceMemory& memory,
         void** mappedPtr
     ) const;
+    void recordHiZBuild(VkCommandBuffer cmd);
     void recordCommandBuffer(
         VkCommandBuffer cmd,
         uint32_t imageIndex,
         const glm::mat4& viewProj,
         const glm::vec3& camPos,
+        const glm::vec4& highlightBlock,
+        const std::vector<world::ChunkMeshUpdate>& updates,
         gui::DebugMetrics& metrics
     );
 };

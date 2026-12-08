@@ -2,8 +2,7 @@
 
 namespace world {
 
-Chunk::Chunk(int chunkX, int chunkY, int chunkZ)
-    : chunkX_(chunkX), chunkY_(chunkY), chunkZ_(chunkZ) {
+Chunk::Chunk(int chunkX, int chunkY, int chunkZ): chunkX_(chunkX), chunkY_(chunkY), chunkZ_(chunkZ) {
     blocks_.fill(packVoxel(BlockType::Air));
 }
 

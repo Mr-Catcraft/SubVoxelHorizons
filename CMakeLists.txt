@@ -42,6 +42,9 @@ set(SHADERS
     ${SHADER_SRC_DIR}/hud_text.vert
     ${SHADER_SRC_DIR}/hud_text.frag
 
+    ${SHADER_SRC_DIR}/highlight.vert
+    ${SHADER_SRC_DIR}/highlight.frag
+
     ${SHADER_SRC_DIR}/cull.comp
     ${SHADER_SRC_DIR}/hiz_build.comp
 )
@@ -61,12 +64,13 @@ endforeach()
 
 add_custom_target(Shaders ALL DEPENDS ${COMPILED_SHADERS})
 
-add_executable(${PROJECT_NAME}
+add_executable(VulkanGame
     main.cpp
     core/vulkan.cpp
     world/chunk.cpp
     world/mesher.cpp
     world/world.cpp
+    world/raycast.cpp
     gui/hud.cpp
 )
 
