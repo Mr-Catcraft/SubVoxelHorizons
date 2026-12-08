@@ -24,6 +24,12 @@ struct HighlightPushConstants {
     glm::vec4 blockMin;
 };
 
+struct CullPushConstants {
+    glm::mat4 viewProj;
+    glm::vec4 camPosAndEnableView;
+    glm::vec4 screenParams;
+};
+
 struct MaterialTableUbo {
     glm::vec4 colors[64];
 };
