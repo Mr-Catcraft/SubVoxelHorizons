@@ -1,13 +1,18 @@
 #pragma once
 
 #include "world/chunk.hpp"
+#include "world/chunk_slot_allocator.hpp"
 #include "world/thread_pool.hpp"
 #include "world/voxel_format.hpp"
 
-#include <cstddef>
+#include <atomic>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -20,7 +25,7 @@ struct ChunkGPUInfo {
 };
 
 struct ChunkMeshUpdate {
-    uint32_t chunkIndex = 0;
+    uint32_t slotIndex = 0;
     ChunkCoord coord{};
     ChunkMeshData mesh;
 };
@@ -28,55 +33,62 @@ struct ChunkMeshUpdate {
 class World {
 public:
     static constexpr uint32_t QUAD_SLOT_CAPACITY = 4096;
+    static constexpr int DEFAULT_VIEW_RADIUS = 8;
+    static constexpr int UNLOAD_HYSTERESIS = 2;
 
-    World(int radiusChunksX, int radiusChunksZ);
+    explicit World(int viewRadius = DEFAULT_VIEW_RADIUS);
     ~World();
 
-    void generateTerrain();
-    void rebuildDirtyMeshes();
+    void update(const glm::vec3& cameraPos);
 
     bool setBlock(int wx, int wy, int wz, BlockType type, uint8_t flags = FLAG_NONE);
     BlockType getBlock(int wx, int wy, int wz) const;
 
-    void remeshDirtyChunks();
     const std::vector<ChunkMeshUpdate>& pendingUpdates() const { return pendingUpdates_; }
     void clearPendingUpdates() { pendingUpdates_.clear(); }
 
+    uint32_t slotCapacity() const { return slots_.capacity(); }
+
     size_t totalChunkCount() const;
-    size_t totalQuadCount() const;
-    const ChunkMeshData& meshFor(const ChunkCoord& coord) const;
-
-    const std::vector<Chunk>& chunks() const { return chunks_; }
-    const std::vector<ChunkMeshData>& chunkMeshes() const { return meshes_; }
-
-    uint32_t quadSlotStart(uint32_t chunkIndex) const { return chunkIndex * QUAD_SLOT_CAPACITY; }
-    uint32_t getQuadOffset(const ChunkCoord& coord) const;
-
-    std::vector<ChunkGPUInfo> getChunkGPUInfos() const;
+    size_t totalQuadCount() const { return totalQuads_.load(std::memory_order_relaxed); }
 
 private:
-    void generateChunkTerrain(Chunk& chunk);
-    void meshChunk(size_t index);
-    void markDirty(int gridX, int gridZ);
-    int indexOf(int gx, int gz) const { return gz * gridWidth_ + gx; }
+    struct ChunkEntry {
+        Chunk chunk;
+        ChunkMeshData mesh;
+        uint32_t slotIndex = ChunkSlotAllocator::INVALID_SLOT;
+    };
+
+    void drainCompletedGens();
+    void drainCompletedMeshes();
+    void queueChunkStreaming(const glm::ivec3& newCenter);
+    void unloadChunk(const ChunkCoord& coord);
+    void enqueueGenerate(const ChunkCoord& coord);
+    void enqueueMesh(const ChunkCoord& coord);
+    void markDirtyAndNeighbors(const ChunkCoord& coord);
 
     static int floorDiv(int a, int b);
     static int floorMod(int a, int b);
+    static void generateChunkTerrainStatic(Chunk& chunk);
+
     uint8_t sampleWorldVoxel(int wx, int wy, int wz) const;
 
-    int radiusX_ = 0;
-    int radiusZ_ = 0;
-    int gridWidth_ = 0;
-    int gridDepth_ = 0;
+    int viewRadius_ = DEFAULT_VIEW_RADIUS;
+    glm::ivec3 centerChunk_{0, 0, 0};
 
-    std::vector<Chunk> chunks_;
-    std::vector<ChunkMeshData> meshes_;
-    std::vector<uint32_t> quadOffsets_;
-    std::vector<bool> dirty_;
-    uint32_t totalQuads_ = 0;
+    ChunkSlotAllocator slots_;
+
+    mutable std::shared_mutex chunksMutex_;
+    std::unordered_map<ChunkCoord, ChunkEntry, ChunkCoordHash> chunks_;
+
+    std::unordered_map<ChunkCoord, std::future<Chunk>, ChunkCoordHash> inFlightGen_;
+    std::unordered_map<ChunkCoord, std::future<ChunkMeshData>, ChunkCoordHash> inFlightMesh_;
+
+    std::unordered_set<ChunkCoord, ChunkCoordHash> dirtyChunks_;
 
     std::vector<ChunkMeshUpdate> pendingUpdates_;
-    mutable std::mutex pendingMutex_;
+
+    std::atomic<uint32_t> totalQuads_{0};
 
     std::unique_ptr<ThreadPool> pool_;
 };

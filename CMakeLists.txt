@@ -64,15 +64,14 @@ endforeach()
 
 add_custom_target(Shaders ALL DEPENDS ${COMPILED_SHADERS})
 
-add_executable(VulkanGame
-    main.cpp
-    core/vulkan.cpp
-    world/chunk.cpp
-    world/mesher.cpp
-    world/world.cpp
-    world/raycast.cpp
-    gui/hud.cpp
+file(GLOB_RECURSE GAME_SOURCES
+    "${CMAKE_SOURCE_DIR}/main.cpp"
+    "${CMAKE_SOURCE_DIR}/core/*.cpp"
+    "${CMAKE_SOURCE_DIR}/world/*.cpp"
+    "${CMAKE_SOURCE_DIR}/gui/*.cpp"
 )
+
+add_executable(VulkanGame ${GAME_SOURCES})
 
 add_dependencies(${PROJECT_NAME} Shaders)
 

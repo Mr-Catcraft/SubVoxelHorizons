@@ -115,7 +115,7 @@ void main() {
     }
 
     drawSSBO.commands[idx].vertexCount   = c.offsetCount.y * 6;
-    drawSSBO.commands[idx].instanceCount = visible ? 1 : 0;
+    drawSSBO.commands[idx].instanceCount = (c.offsetCount.y > 0u && visible) ? 1u : 0u;
     drawSSBO.commands[idx].firstVertex   = 0;
     drawSSBO.commands[idx].firstInstance = idx;
 }

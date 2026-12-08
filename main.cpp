@@ -192,9 +192,7 @@ int main() {
 
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
-        world::World world(2, 2);
-        world.generateTerrain();
-        world.rebuildDirtyMeshes();
+        world::World world(8);
 
         core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, getShaderDirectory());
         renderer.uploadWorldQuads(world);
@@ -239,13 +237,18 @@ int main() {
 
             camera.update(window, dt);
 
+            // Стриминг чанков — дренирует futures, ставит новые задачи,
+            // заполняет pendingUpdates_
+            world.update(camera.pos);
+
             const world::RaycastResult hit = world::raycastWorld(world, camera.pos, camera.forward(), 8.0f);
 
             if (ctx.breakRequested) {
                 ctx.breakRequested = false;
                 if (hit.hit) {
                     world.setBlock(hit.bx, hit.by, hit.bz, world::BlockType::Air);
-                    world.remeshDirtyChunks();
+                    // remeshDirtyChunks больше не нужен — setBlock сам помечает dirty,
+                    // а update() пересоберёт меш в ближайшем кадре
                 }
             }
             if (ctx.placeRequested) {
@@ -255,7 +258,6 @@ int main() {
                     glm::ivec3 camVoxel(static_cast<int>(std::floor(camera.pos.x)), static_cast<int>(std::floor(camera.pos.y)), static_cast<int>(std::floor(camera.pos.z)));
                     if (glm::ivec3(px, py, pz) != camVoxel) {
                         world.setBlock(px, py, pz, world::BlockType::Stone);
-                        world.remeshDirtyChunks();
                     }
                 }
             }
@@ -289,6 +291,7 @@ int main() {
 
             renderer.drawFrame(viewProj, camera.pos, world, metrics, highlight);
 
+            // Очищаем очередь СТРОГО после отрисовки
             world.clearPendingUpdates();
         }
 
