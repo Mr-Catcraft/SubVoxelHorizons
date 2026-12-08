@@ -1,0 +1,121 @@
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform PushConstants {
+    mat4 viewProj;
+    vec4 camPosAndEnableView;
+    vec4 screenParams;
+} pc;
+
+struct ChunkInfo {
+    vec4 aabbMin;
+    vec4 aabbMax;
+    uvec4 offsetCount;
+};
+
+struct DrawCommand {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer ChunkBuffer {
+    ChunkInfo chunks[];
+} chunkSSBO;
+
+layout(std430, set = 0, binding = 1) writeonly buffer DrawBuffer {
+    DrawCommand commands[];
+} drawSSBO;
+
+layout(set = 0, binding = 2) uniform sampler2D hizTex;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= chunkSSBO.chunks.length()) return;
+
+    ChunkInfo c = chunkSSBO.chunks[idx];
+    vec3 bMin = c.aabbMin.xyz;
+    vec3 bMax = c.aabbMax.xyz;
+
+    bool visible = true;
+
+    vec4 row0 = vec4(pc.viewProj[0][0], pc.viewProj[1][0], pc.viewProj[2][0], pc.viewProj[3][0]);
+    vec4 row1 = vec4(pc.viewProj[0][1], pc.viewProj[1][1], pc.viewProj[2][1], pc.viewProj[3][1]);
+    vec4 row2 = vec4(pc.viewProj[0][2], pc.viewProj[1][2], pc.viewProj[2][2], pc.viewProj[3][2]);
+    vec4 row3 = vec4(pc.viewProj[0][3], pc.viewProj[1][3], pc.viewProj[2][3], pc.viewProj[3][3]);
+
+    vec4 planes[6] = vec4[](
+        row3 + row0, row3 - row0,
+        row3 + row1, row3 - row1,
+        row2,        row3 - row2
+    );
+
+    for (int i = 0; i < 6; ++i) {
+        vec3 n = planes[i].xyz;
+        vec3 p = vec3(
+            n.x >= 0.0 ? bMax.x : bMin.x,
+            n.y >= 0.0 ? bMax.y : bMin.y,
+            n.z >= 0.0 ? bMax.z : bMin.z);
+        if (dot(n, p) + planes[i].w < 0.0) {
+            visible = false;
+            break;
+        }
+    }
+
+    if (visible && pc.camPosAndEnableView.w > 0.5) {
+        vec3 corners[8] = vec3[](
+            vec3(bMin.x, bMin.y, bMin.z),
+            vec3(bMax.x, bMin.y, bMin.z),
+            vec3(bMin.x, bMax.y, bMin.z),
+            vec3(bMax.x, bMax.y, bMin.z),
+            vec3(bMin.x, bMin.y, bMax.z),
+            vec3(bMax.x, bMin.y, bMax.z),
+            vec3(bMin.x, bMax.y, bMax.z),
+            vec3(bMax.x, bMax.y, bMax.z)
+        );
+
+        float minZ = 1e20;
+        vec2 minUV = vec2(1e20);
+        vec2 maxUV = vec2(-1e20);
+        bool anyInFront = false;
+
+        for (int i = 0; i < 8; ++i) {
+            vec4 clip = pc.viewProj * vec4(corners[i], 1.0);
+            if (clip.w <= 0.0001) continue;
+            vec3 ndc = clip.xyz / clip.w;
+            vec2 uv = ndc.xy * 0.5 + 0.5;
+            minZ = min(minZ, ndc.z);
+            minUV = min(minUV, uv);
+            maxUV = max(maxUV, uv);
+            anyInFront = true;
+        }
+
+        if (anyInFront) {
+            const float bias = 0.0005;
+            minZ -= bias;
+
+            vec2 uvs[4] = vec2[](
+                clamp(minUV, 0.0, 1.0),
+                clamp(vec2(maxUV.x, minUV.y), 0.0, 1.0),
+                clamp(maxUV, 0.0, 1.0),
+                clamp(vec2(minUV.x, maxUV.y), 0.0, 1.0)
+            );
+
+            float hizMax = 0.0;
+            for (int i = 0; i < 4; ++i) {
+                hizMax = max(hizMax, texture(hizTex, uvs[i]).r);
+            }
+
+            if (hizMax > 0.0 && hizMax < minZ) {
+                visible = false;
+            }
+        }
+    }
+
+    drawSSBO.commands[idx].vertexCount   = c.offsetCount.y * 6;
+    drawSSBO.commands[idx].instanceCount = visible ? 1 : 0;
+    drawSSBO.commands[idx].firstVertex   = 0;
+    drawSSBO.commands[idx].firstInstance = idx;
+}

@@ -1,0 +1,26 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D srcDepth;
+layout(binding = 1, r32f) uniform image2D dstHiZ;
+
+void main() {
+    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstHiZ);
+    if (dst.x >= dstSize.x || dst.y >= dstSize.y) return;
+
+    ivec2 srcBase = dst * 4;
+    ivec2 srcSize = textureSize(srcDepth, 0);
+
+    float minD = 1.0;
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            ivec2 p = srcBase + ivec2(x, y);
+            if (p.x >= srcSize.x || p.y >= srcSize.y) continue;
+            float d = texelFetch(srcDepth, p, 0).r;
+            minD = min(minD, d);
+        }
+    }
+    imageStore(dstHiZ, dst, vec4(minD));
+}
