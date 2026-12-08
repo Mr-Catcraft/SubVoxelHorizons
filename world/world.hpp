@@ -2,6 +2,7 @@
 
 #include "world/chunk.hpp"
 #include "world/chunk_slot_allocator.hpp"
+#include "world/gen/simple_heightmap.hpp"
 #include "world/thread_pool.hpp"
 #include "world/voxel_format.hpp"
 
@@ -69,8 +70,8 @@ private:
 
     static int floorDiv(int a, int b);
     static int floorMod(int a, int b);
-    static void generateChunkTerrainStatic(Chunk& chunk);
 
+    void generateChunkTerrain(Chunk& chunk) const;
     uint8_t sampleWorldVoxel(int wx, int wy, int wz) const;
 
     int viewRadius_ = DEFAULT_VIEW_RADIUS;
@@ -91,6 +92,7 @@ private:
     std::atomic<uint32_t> totalQuads_{0};
 
     std::unique_ptr<ThreadPool> pool_;
+    std::unique_ptr<gen::SimpleHeightmap> heightmap_;
 };
 
 }

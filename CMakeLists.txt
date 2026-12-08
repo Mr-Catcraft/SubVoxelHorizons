@@ -7,28 +7,32 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
 
 # --- GLM ---
-FetchContent_Declare(
-    glm
+FetchContent_Declare(glm
     GIT_REPOSITORY https://github.com/g-truc/glm.git
-    GIT_TAG 1.0.1
-    GIT_SHALLOW TRUE
-)
+    GIT_TAG 1.0.1 GIT_SHALLOW TRUE)
 set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLM_BUILD_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(glm)
 
 # --- GLFW ---
-FetchContent_Declare(
-    glfw
+FetchContent_Declare(glfw
     GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG 3.4
-    GIT_SHALLOW TRUE
-)
+    GIT_TAG 3.4 GIT_SHALLOW TRUE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(glfw)
+
+# --- FastNoiseLite (header-only, MIT) ---
+FetchContent_Declare(fastnoiselite
+    GIT_REPOSITORY https://github.com/Auburn/FastNoiseLite.git
+    GIT_TAG master GIT_SHALLOW TRUE)
+FetchContent_GetProperties(fastnoiselite)
+if(NOT fastnoiselite_POPULATED)
+    FetchContent_Populate(fastnoiselite)
+endif()
+# FastNoiseLite.h is at ${fastnoiselite_SOURCE_DIR}/Cpp/FastNoiseLite.h
 
 # --- Vulkan ---
 find_package(Vulkan REQUIRED)
@@ -36,7 +40,6 @@ find_package(Vulkan REQUIRED)
 # --- Sources ---
 add_executable(VulkanGame
     main.cpp
-
     app/camera.hpp
 
     core/vulkan.hpp
@@ -60,6 +63,12 @@ add_executable(VulkanGame
     world/world.hpp
     world/thread_pool.hpp
 
+    world/gen/rng.hpp
+    world/gen/noise.hpp
+    world/gen/noise.cpp
+    world/gen/simple_heightmap.hpp
+    world/gen/simple_heightmap.cpp
+
     gui/hud.cpp
     gui/hud.hpp
 
@@ -67,48 +76,36 @@ add_executable(VulkanGame
     platform/system_info.hpp
 )
 
-target_include_directories(VulkanGame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(VulkanGame PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${fastnoiselite_SOURCE_DIR}/Cpp)
 target_link_libraries(VulkanGame PRIVATE Vulkan::Vulkan glfw glm::glm)
-
 if (WIN32)
     target_link_libraries(VulkanGame PRIVATE psapi dxgi)
 endif()
 
-# --- Shader compilation ---
+# --- Shaders ---
 find_program(GLSLC glslc HINTS $ENV{VULKAN_SDK}/Bin)
-
 set(SHADER_FILES
-    shaders/cube.vert
-    shaders/cube.frag
-    shaders/cull.comp
-    shaders/hiz_build.comp
-    shaders/hud_bg.vert
-    shaders/hud_bg.frag
-    shaders/hud_text.vert
-    shaders/hud_text.frag
-    shaders/highlight.vert
-    shaders/highlight.frag
-)
-
+    shaders/cube.vert shaders/cube.frag
+    shaders/cull.comp shaders/hiz_build.comp
+    shaders/hud_bg.vert shaders/hud_bg.frag
+    shaders/hud_text.vert shaders/hud_text.frag
+    shaders/highlight.vert shaders/highlight.frag)
 set(SHADER_OUTPUTS "")
 foreach(SHADER ${SHADER_FILES})
     get_filename_component(SHADER_NAME ${SHADER} NAME)
     set(SPV ${CMAKE_BINARY_DIR}/shaders/${SHADER_NAME}.spv)
-    add_custom_command(
-        OUTPUT ${SPV}
+    add_custom_command(OUTPUT ${SPV}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
         COMMAND ${GLSLC} ${CMAKE_SOURCE_DIR}/${SHADER} -o ${SPV}
         DEPENDS ${CMAKE_SOURCE_DIR}/${SHADER}
-        COMMENT "Compiling ${SHADER_NAME}"
-    )
+        COMMENT "Compiling ${SHADER_NAME}")
     list(APPEND SHADER_OUTPUTS ${SPV})
 endforeach()
-
 add_custom_target(Shaders DEPENDS ${SHADER_OUTPUTS})
 add_dependencies(VulkanGame Shaders)
-
 add_custom_command(TARGET VulkanGame POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_BINARY_DIR}/shaders
-        $<TARGET_FILE_DIR:VulkanGame>/shaders
-)
+        $<TARGET_FILE_DIR:VulkanGame>/shaders)
