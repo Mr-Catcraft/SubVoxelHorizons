@@ -137,7 +137,8 @@ std::string buildMetricsSignature(const DebugMetrics& m) {
         << std::setprecision(1) << m.camX << "," << m.camY << "," << m.camZ << "|"
         << m.visibleChunks << "/" << m.totalChunks << "|"
         << m.renderedQuads << "/" << m.totalWorldQuads << "|"
-        << m.renderedTriangles << "|" << m.drawCalls;
+        << m.renderedTriangles << "|" << m.drawCalls << "|"
+        << m.currentBiome;
     return oss.str();
 }
 
@@ -152,6 +153,7 @@ std::vector<std::string> buildHudLines(const DebugMetrics& metrics) {
 
     if (metrics.visible) {
         lines.push_back("RES: " + std::to_string(metrics.width) + "X" + std::to_string(metrics.height));
+        lines.push_back("BIOME: " + metrics.currentBiome);
         lines.push_back("CHUNKS: " + std::to_string(metrics.visibleChunks) + "/" + std::to_string(metrics.totalChunks));
         lines.push_back("QUADS: " + std::to_string(metrics.renderedQuads) + "/" + std::to_string(metrics.totalWorldQuads));
         lines.push_back("TRIS: " + std::to_string(metrics.renderedTriangles) + " | DRAWS: " + std::to_string(metrics.drawCalls));

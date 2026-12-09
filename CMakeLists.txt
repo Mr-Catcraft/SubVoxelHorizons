@@ -68,6 +68,14 @@ add_executable(VulkanGame
     world/gen/noise.cpp
     world/gen/simple_heightmap.hpp
     world/gen/simple_heightmap.cpp
+    world/gen/climate.hpp
+    world/gen/climate.cpp
+    world/gen/biome.hpp
+    world/gen/biome.cpp
+    world/gen/biome_dump.hpp
+    world/gen/biome_dump.cpp
+    world/gen/terrain_generator.cpp
+    world/gen/terrain_generator.hpp
 
     gui/hud.cpp
     gui/hud.hpp

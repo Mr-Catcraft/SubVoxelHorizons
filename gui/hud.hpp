@@ -31,6 +31,7 @@ struct DebugMetrics {
     uint32_t renderedVertices = 0;
     uint32_t drawCalls = 0;
     std::string stageName = "IDLE";
+    std::string currentBiome = "Unknown";
 };
 
 class ProcessMonitor {

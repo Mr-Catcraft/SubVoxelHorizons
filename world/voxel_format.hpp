@@ -18,7 +18,10 @@ enum class BlockType : uint8_t {
     Grass = 1,
     Dirt = 2,
     Stone = 3,
-    Glowstone = 4
+    Glowstone = 4,
+    Sand = 5,
+    Water = 6,
+    Snow = 7
 };
 
 enum VoxelFlags : uint8_t {

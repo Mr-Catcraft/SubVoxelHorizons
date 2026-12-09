@@ -4,6 +4,8 @@
 #include "platform/system_info.hpp"
 #include "world/raycast.hpp"
 #include "world/world.hpp"
+#include "world/gen/biome_dump.hpp"
+#include "world/gen/biome.hpp"
 
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -99,6 +101,9 @@ int main() {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
         world::World world(6);
+        std::cout << "[WorldGen] Dumping biome map (512x512) to biome_map.ppm..." << std::endl;
+        world::gen::dumpBiomeMapPPM(world, -256, -256, 512, 512, "biome_map.ppm");
+        std::cout << "[WorldGen] Done. Open biome_map.ppm in any image viewer." << std::endl;
         core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, platform::getShaderDirectory());
         renderer.uploadWorldQuads(world);
 
@@ -170,6 +175,8 @@ int main() {
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 
+            const world::gen::Biome playerBiome = world.biomeAt(static_cast<int>(std::floor(camera.pos.x)), static_cast<int>(std::floor(camera.pos.z)));
+
             gui::DebugMetrics metrics{};
             metrics.visible = debugVisible;
             metrics.fps = currentFps;
@@ -184,6 +191,8 @@ int main() {
             metrics.camX = camera.pos.x;
             metrics.camY = camera.pos.y;
             metrics.camZ = camera.pos.z;
+
+            metrics.currentBiome = world::gen::biomeName(playerBiome);
 
             renderer.drawFrame(viewProj, camera.pos, world, metrics, highlight);
             world.clearPendingUpdates();

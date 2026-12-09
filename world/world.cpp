@@ -20,10 +20,9 @@ uint32_t computeMaxSlots(int viewRadius) {
 
 }
 
-World::World(int viewRadius)
-    : viewRadius_(std::max(1, viewRadius)),
-      slots_(computeMaxSlots(std::max(1, viewRadius))) {
-    heightmap_ = std::make_unique<gen::SimpleHeightmap>(12345ULL);
+World::World(int viewRadius): viewRadius_(std::max(1, viewRadius)), slots_(computeMaxSlots(std::max(1, viewRadius))) {
+    terrainGen_ = std::make_unique<gen::TerrainGenerator>(12345ULL);
+    climate_ = std::make_unique<gen::ClimateSampler>(12345ULL);
     unsigned int hw = std::thread::hardware_concurrency();
     pool_ = std::make_unique<ThreadPool>(std::max<size_t>(1, hw == 0 ? 1 : hw));
 }
@@ -50,16 +49,35 @@ void World::generateChunkTerrain(Chunk& chunk) const {
         for (int lx = 0; lx < CHUNK_SIZE_X; ++lx) {
             const int wx = baseX + lx;
             const int wz = baseZ + lz;
-            const int h  = heightmap_->heightAt(wx, wz);
+
+            const float fx = static_cast<float>(wx);
+            const float fz = static_cast<float>(wz);
+            const gen::Climate climate = climate_->sample(fx, fz);
+            const gen::Biome biome = gen::classifyBiome(climate);
+
+            const int h = terrainGen_->heightAt(fx, fz, climate);
+
+            BlockType topBlock, fillerBlock;
+            terrainGen_->getSurfaceBlocks(climate, biome, topBlock, fillerBlock);
 
             for (int ly = 0; ly < CHUNK_SIZE_Y; ++ly) {
                 const int wy = baseY + ly;
-                if (wy > h) continue;
+
+                if (wy > h) {
+                    if (wy <= WORLD_SEA_LEVEL) {
+                        chunk.setBlock(lx, ly, lz, BlockType::Water);
+                    }
+                    continue;
+                }
 
                 BlockType bt;
-                if (wy == h)                  bt = BlockType::Grass;
-                else if (wy >= h - 3)         bt = BlockType::Dirt;
-                else                          bt = BlockType::Stone;
+                if (wy == h) {
+                    bt = topBlock;
+                } else if (wy >= h - 3) {
+                    bt = fillerBlock;
+                } else {
+                    bt = BlockType::Stone;
+                }
                 chunk.setBlock(lx, ly, lz, bt);
             }
         }
@@ -214,11 +232,17 @@ void World::drainCompletedGens() {
         entry.slotIndex = slot;
         chunks_.emplace(coord, std::move(entry));
 
-        // NOTE: intentionally NOT dirty-marking neighbors on arrival.
-        // Any face that a neighbor had against "air beyond me" is still
-        // drawn (slight overdraw), but visually correct. This cuts dirty
-        // task count by ~6x during flight streaming.
         dirtyChunks_.insert(coord);
+
+        static const int kDx[6] = {-1, 1, 0, 0, 0, 0};
+        static const int kDy[6] = {0, 0, -1, 1, 0, 0};
+        static const int kDz[6] = {0, 0, 0, 0, -1, 1};
+        for (int d = 0; d < 6; ++d) {
+            ChunkCoord ncoord{coord.x + kDx[d], coord.y + kDy[d], coord.z + kDz[d]};
+            if (chunks_.find(ncoord) != chunks_.end()) {
+                dirtyChunks_.insert(ncoord);
+            }
+        }
     }
 }
 
@@ -297,17 +321,18 @@ void World::queueChunkStreaming(const glm::ivec3& newCenter) {
             const int baseZ = cz * CHUNK_SIZE_Z;
 
             int minH = WORLD_MAX_Y, maxH = 0;
-            for (int sz = 0; sz < 4; ++sz) {
-                for (int sx = 0; sx < 4; ++sx) {
-                    const int px = baseX + (sx * (CHUNK_SIZE_X - 1)) / 3;
-                    const int pz = baseZ + (sz * (CHUNK_SIZE_Z - 1)) / 3;
-                    const int h = heightmap_->heightAt(px, pz);
+            for (int sz = 0; sz < 8; ++sz) {
+                for (int sx = 0; sx < 8; ++sx) {
+                    const int px = baseX + (sx * (CHUNK_SIZE_X - 1)) / 7;
+                    const int pz = baseZ + (sz * (CHUNK_SIZE_Z - 1)) / 7;
+                    const auto cl = climate_->sample(static_cast<float>(px), static_cast<float>(pz));
+                    const int h = terrainGen_->heightAt(static_cast<float>(px), static_cast<float>(pz), cl);
                     minH = std::min(minH, h);
                     maxH = std::max(maxH, h);
                 }
             }
-            minH -= 16;
-            maxH += 16;
+            minH -= 32;
+            maxH += 48;
 
             for (int cy = 0; cy < WORLD_CHUNKS_Y; ++cy) {
                 const int chunkYMin = cy * CHUNK_SIZE_Y;
@@ -399,6 +424,14 @@ void World::update(const glm::vec3& cameraPos) {
 size_t World::totalChunkCount() const {
     std::shared_lock lock(chunksMutex_);
     return chunks_.size();
+}
+
+gen::Climate World::climateAt(int wx, int wz) const {
+    return climate_->sample(static_cast<float>(wx), static_cast<float>(wz));
+}
+
+gen::Biome World::biomeAt(int wx, int wz) const {
+    return gen::classifyBiome(climateAt(wx, wz));
 }
 
 }

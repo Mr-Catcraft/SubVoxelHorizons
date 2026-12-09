@@ -2,7 +2,9 @@
 
 #include "world/chunk.hpp"
 #include "world/chunk_slot_allocator.hpp"
-#include "world/gen/simple_heightmap.hpp"
+#include "world/gen/terrain_generator.hpp"
+#include "world/gen/climate.hpp"
+#include "world/gen/biome.hpp"
 #include "world/thread_pool.hpp"
 #include "world/voxel_format.hpp"
 
@@ -56,6 +58,9 @@ public:
     size_t totalChunkCount() const;
     size_t totalQuadCount() const { return totalQuads_.load(std::memory_order_relaxed); }
 
+    gen::Climate climateAt(int wx, int wz) const;
+    gen::Biome biomeAt(int wx, int wz) const;
+
 private:
     struct ChunkEntry {
         Chunk chunk;
@@ -100,7 +105,8 @@ private:
     std::atomic<uint32_t> totalQuads_{0};
 
     std::unique_ptr<ThreadPool> pool_;
-    std::unique_ptr<gen::SimpleHeightmap> heightmap_;
+    std::unique_ptr<gen::TerrainGenerator> terrainGen_;
+    std::unique_ptr<gen::ClimateSampler> climate_;
 };
 
 }

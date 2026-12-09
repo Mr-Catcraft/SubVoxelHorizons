@@ -134,10 +134,13 @@ void VulkanRenderer::updateMaterialTable() {
     }
     MaterialTableUbo table{};
     for (auto& c : table.colors) c = glm::vec4(0.80f, 0.80f, 0.80f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Grass)] = glm::vec4(0.28f, 0.78f, 0.32f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Dirt)] = glm::vec4(0.55f, 0.36f, 0.20f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Stone)] = glm::vec4(0.52f, 0.54f, 0.58f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Grass)]     = glm::vec4(0.28f, 0.78f, 0.32f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Dirt)]      = glm::vec4(0.55f, 0.36f, 0.20f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Stone)]     = glm::vec4(0.52f, 0.54f, 0.58f, 1.0f);
     table.colors[static_cast<size_t>(world::BlockType::Glowstone)] = glm::vec4(1.00f, 0.86f, 0.42f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Sand)]      = glm::vec4(0.86f, 0.80f, 0.55f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Water)]     = glm::vec4(0.20f, 0.40f, 0.75f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Snow)]      = glm::vec4(0.95f, 0.95f, 0.98f, 1.0f);
     std::memcpy(materialUboMapped_, &table, sizeof(MaterialTableUbo));
 }
 
