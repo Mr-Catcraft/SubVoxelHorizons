@@ -2,7 +2,11 @@
 #include "world/mesher.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <limits>
+#include <memory>
 #include <thread>
 
 namespace world {
@@ -11,20 +15,16 @@ namespace {
 
 uint32_t computeMaxSlots(int viewRadius) {
     const int d = 2 * viewRadius + 1;
-    // 2D streaming (1 chunk along Y). Multiply by (2*yRange+1) for 3D.
-    return static_cast<uint32_t>(d * d * 2);
+    return static_cast<uint32_t>(d * d * 16);
 }
 
-constexpr uint64_t kWorldSeed = 12345ULL;
-
-} // namespace
+}
 
 World::World(int viewRadius)
     : viewRadius_(std::max(1, viewRadius)),
       slots_(computeMaxSlots(std::max(1, viewRadius))) {
-    heightmap_ = std::make_unique<gen::SimpleHeightmap>(kWorldSeed);
-
-    const unsigned int hw = std::thread::hardware_concurrency();
+    heightmap_ = std::make_unique<gen::SimpleHeightmap>(12345ULL);
+    unsigned int hw = std::thread::hardware_concurrency();
     pool_ = std::make_unique<ThreadPool>(std::max<size_t>(1, hw == 0 ? 1 : hw));
 }
 
@@ -41,34 +41,30 @@ int World::floorMod(int a, int b) {
     return m < 0 ? m + b : m;
 }
 
-// -----------------------------------------------------------------------------
-// Terrain generation (called from worker threads; must be thread-safe)
-// -----------------------------------------------------------------------------
-
 void World::generateChunkTerrain(Chunk& chunk) const {
     const int baseX = chunk.chunkX() * CHUNK_SIZE_X;
+    const int baseY = chunk.chunkY() * CHUNK_SIZE_Y;
     const int baseZ = chunk.chunkZ() * CHUNK_SIZE_Z;
 
     for (int lz = 0; lz < CHUNK_SIZE_Z; ++lz) {
         for (int lx = 0; lx < CHUNK_SIZE_X; ++lx) {
             const int wx = baseX + lx;
             const int wz = baseZ + lz;
-            const int h = heightmap_->heightAt(wx, wz);
+            const int h  = heightmap_->heightAt(wx, wz);
 
-            for (int y = 0; y <= h; ++y) {
+            for (int ly = 0; ly < CHUNK_SIZE_Y; ++ly) {
+                const int wy = baseY + ly;
+                if (wy > h) continue;
+
                 BlockType bt;
-                if (y == h) bt = BlockType::Grass;
-                else if (y >= h - 3) bt = BlockType::Dirt;
-                else bt = BlockType::Stone;
-                chunk.setBlock(lx, y, lz, bt);
+                if (wy == h)                  bt = BlockType::Grass;
+                else if (wy >= h - 3)         bt = BlockType::Dirt;
+                else                          bt = BlockType::Stone;
+                chunk.setBlock(lx, ly, lz, bt);
             }
         }
     }
 }
-
-// -----------------------------------------------------------------------------
-// Async generation / meshing
-// -----------------------------------------------------------------------------
 
 void World::enqueueGenerate(const ChunkCoord& coord) {
     inFlightGen_.emplace(coord, pool_->enqueue([this, coord]() {
@@ -79,25 +75,71 @@ void World::enqueueGenerate(const ChunkCoord& coord) {
 }
 
 void World::enqueueMesh(const ChunkCoord& coord) {
-    inFlightMesh_.emplace(coord, pool_->enqueue([this, coord]() -> ChunkMeshData {
+    constexpr int SNAP = 18;
+    constexpr int SNAP_VOL = SNAP * SNAP * SNAP;
+
+    const int bx = coord.x * CHUNK_SIZE_X;
+    const int by = coord.y * CHUNK_SIZE_Y;
+    const int bz = coord.z * CHUNK_SIZE_Z;
+
+    auto snap = std::make_shared<std::array<uint8_t, SNAP_VOL>>();
+
+    {
         std::shared_lock lock(chunksMutex_);
-        auto it = chunks_.find(coord);
-        if (it == chunks_.end()) return ChunkMeshData{};
-        return buildGreedyChunkMesh(it->second.chunk,
-            [this](int wx, int wy, int wz) { return sampleWorldVoxel(wx, wy, wz); });
+
+        std::array<const Chunk*, 27> neighbors{};
+        for (int k = 0; k < 27; ++k) {
+            const int dx = (k % 3) - 1;
+            const int dy = ((k / 3) % 3) - 1;
+            const int dz = (k / 9) - 1;
+            auto it = chunks_.find({coord.x + dx, coord.y + dy, coord.z + dz});
+            if (it != chunks_.end()) neighbors[k] = &it->second.chunk;
+        }
+
+        for (int sz = 0; sz < SNAP; ++sz) {
+            for (int sy = 0; sy < SNAP; ++sy) {
+                for (int sx = 0; sx < SNAP; ++sx) {
+                    int lx = sx - 1, ly = sy - 1, lz = sz - 1;
+                    int cx_off = 0, cy_off = 0, cz_off = 0;
+                    int clx = lx, cly = ly, clz = lz;
+                    if (lx < 0) { cx_off = -1; clx = CHUNK_SIZE_X - 1; }
+                    else if (lx >= CHUNK_SIZE_X) { cx_off = 1; clx = 0; }
+                    if (ly < 0) { cy_off = -1; cly = CHUNK_SIZE_Y - 1; }
+                    else if (ly >= CHUNK_SIZE_Y) { cy_off = 1; cly = 0; }
+                    if (lz < 0) { cz_off = -1; clz = CHUNK_SIZE_Z - 1; }
+                    else if (lz >= CHUNK_SIZE_Z) { cz_off = 1; clz = 0; }
+
+                    const int idx = ((cz_off + 1) * 3 + (cy_off + 1)) * 3 + (cx_off + 1);
+                    uint8_t v = packVoxel(BlockType::Air);
+                    if (neighbors[idx]) v = neighbors[idx]->getRaw(clx, cly, clz);
+                    (*snap)[sx + SNAP * (sz + SNAP * sy)] = v;
+                }
+            }
+        }
+    }
+
+    inFlightMesh_.emplace(coord, pool_->enqueue([this, coord, snap, bx, by, bz]() {
+        WorldVoxelSampler sampler = [snap, bx, by, bz](int wx, int wy, int wz) -> uint8_t {
+            const int sx = wx - bx + 1;
+            const int sy = wy - by + 1;
+            const int sz = wz - bz + 1;
+            if ((unsigned)sx >= 18u || (unsigned)sy >= 18u || (unsigned)sz >= 18u) {
+                return packVoxel(BlockType::Air);
+            }
+            return (*snap)[sx + 18 * (sz + 18 * sy)];
+        };
+
+        Chunk coordHolder(coord.x, coord.y, coord.z);
+        return buildGreedyChunkMesh(coordHolder, sampler);
     }));
 }
 
-// -----------------------------------------------------------------------------
-// Voxel sampling — caller must hold chunksMutex_ (shared or unique)
-// -----------------------------------------------------------------------------
-
 uint8_t World::sampleWorldVoxel(int wx, int wy, int wz) const {
-    if (wy < 0 || wy >= CHUNK_SIZE_Y) return packVoxel(BlockType::Air);
+    if (wy < 0 || wy >= WORLD_MAX_Y) return packVoxel(BlockType::Air);
+
     const int cx = floorDiv(wx, CHUNK_SIZE_X);
     const int cy = floorDiv(wy, CHUNK_SIZE_Y);
     const int cz = floorDiv(wz, CHUNK_SIZE_Z);
-    if (cy != 0) return packVoxel(BlockType::Air);
 
     auto it = chunks_.find(ChunkCoord{cx, cy, cz});
     if (it == chunks_.end()) return packVoxel(BlockType::Air);
@@ -114,11 +156,11 @@ BlockType World::getBlock(int wx, int wy, int wz) const {
 }
 
 bool World::setBlock(int wx, int wy, int wz, BlockType type, uint8_t flags) {
-    if (wy < 0 || wy >= CHUNK_SIZE_Y) return false;
+    if (wy < 0 || wy >= WORLD_MAX_Y) return false;
+
     const int cx = floorDiv(wx, CHUNK_SIZE_X);
     const int cy = floorDiv(wy, CHUNK_SIZE_Y);
     const int cz = floorDiv(wz, CHUNK_SIZE_Z);
-    if (cy != 0) return false;
 
     const int lx = floorMod(wx, CHUNK_SIZE_X);
     const int ly = floorMod(wy, CHUNK_SIZE_Y);
@@ -127,17 +169,19 @@ bool World::setBlock(int wx, int wy, int wz, BlockType type, uint8_t flags) {
     const uint8_t newVoxel = packVoxel(type, flags);
     {
         std::unique_lock lock(chunksMutex_);
-        auto it = chunks_.find(ChunkCoord{cx, cy, cz});
+        auto it = chunks_.find({cx, cy, cz});
         if (it == chunks_.end()) return false;
         if (it->second.chunk.getRaw(lx, ly, lz) == newVoxel) return false;
         it->second.chunk.setRaw(lx, ly, lz, newVoxel);
     }
 
     markDirtyAndNeighbors({cx, cy, cz});
-    if (lx == 0) markDirtyAndNeighbors({cx - 1, cy, cz});
-    if (lx == CHUNK_SIZE_X - 1) markDirtyAndNeighbors({cx + 1, cy, cz});
-    if (lz == 0) markDirtyAndNeighbors({cx, cy, cz - 1});
-    if (lz == CHUNK_SIZE_Z - 1) markDirtyAndNeighbors({cx, cy, cz + 1});
+    if (lx == 0)                  markDirtyAndNeighbors({cx - 1, cy, cz});
+    if (lx == CHUNK_SIZE_X - 1)   markDirtyAndNeighbors({cx + 1, cy, cz});
+    if (ly == 0)                  markDirtyAndNeighbors({cx, cy - 1, cz});
+    if (ly == CHUNK_SIZE_Y - 1)   markDirtyAndNeighbors({cx, cy + 1, cz});
+    if (lz == 0)                  markDirtyAndNeighbors({cx, cy, cz - 1});
+    if (lz == CHUNK_SIZE_Z - 1)   markDirtyAndNeighbors({cx, cy, cz + 1});
 
     return true;
 }
@@ -145,10 +189,6 @@ bool World::setBlock(int wx, int wy, int wz, BlockType type, uint8_t flags) {
 void World::markDirtyAndNeighbors(const ChunkCoord& coord) {
     dirtyChunks_.insert(coord);
 }
-
-// -----------------------------------------------------------------------------
-// Drain async results
-// -----------------------------------------------------------------------------
 
 void World::drainCompletedGens() {
     std::vector<ChunkCoord> done;
@@ -165,17 +205,20 @@ void World::drainCompletedGens() {
     std::unique_lock lock(chunksMutex_);
     for (auto& [coord, chunk] : results) {
         if (chunks_.find(coord) != chunks_.end()) continue;
+
+        const uint32_t slot = slots_.acquire(coord);
+        if (slot == ChunkSlotAllocator::INVALID_SLOT) continue;
+
         ChunkEntry entry;
         entry.chunk = std::move(chunk);
-        entry.slotIndex = slots_.acquire(coord);
+        entry.slotIndex = slot;
         chunks_.emplace(coord, std::move(entry));
 
+        // NOTE: intentionally NOT dirty-marking neighbors on arrival.
+        // Any face that a neighbor had against "air beyond me" is still
+        // drawn (slight overdraw), but visually correct. This cuts dirty
+        // task count by ~6x during flight streaming.
         dirtyChunks_.insert(coord);
-        for (int dx = -1; dx <= 1; ++dx)
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dz = -1; dz <= 1; ++dz)
-                    if (dx || dy || dz)
-                        dirtyChunks_.insert({coord.x + dx, coord.y + dy, coord.z + dz});
     }
 }
 
@@ -191,8 +234,8 @@ void World::drainCompletedMeshes() {
     for (const auto& c : done) inFlightMesh_.erase(c);
     if (results.empty()) return;
 
+    std::unique_lock lock(chunksMutex_);
     for (auto& [coord, mesh] : results) {
-        std::shared_lock lock(chunksMutex_);
         auto it = chunks_.find(coord);
         if (it == chunks_.end()) continue;
 
@@ -207,13 +250,9 @@ void World::drainCompletedMeshes() {
         pendingUpdates_.push_back(std::move(update));
 
         if (newQuads > oldQuads) totalQuads_.fetch_add(newQuads - oldQuads, std::memory_order_relaxed);
-        else totalQuads_.fetch_sub(oldQuads - newQuads, std::memory_order_relaxed);
+        else                     totalQuads_.fetch_sub(oldQuads - newQuads, std::memory_order_relaxed);
     }
 }
-
-// -----------------------------------------------------------------------------
-// Streaming
-// -----------------------------------------------------------------------------
 
 void World::unloadChunk(const ChunkCoord& coord) {
     uint32_t slot = ChunkSlotAllocator::INVALID_SLOT;
@@ -240,26 +279,62 @@ void World::queueChunkStreaming(const glm::ivec3& newCenter) {
     {
         std::shared_lock lock(chunksMutex_);
         for (const auto& [coord, entry] : chunks_) {
-            const glm::ivec3 rel{coord.x - newCenter.x, coord.y - newCenter.y, coord.z - newCenter.z};
-            const int cheb = std::max({std::abs(rel.x), std::abs(rel.y), std::abs(rel.z)});
-            if (cheb > viewRadius_ + UNLOAD_HYSTERESIS) unloadList.push_back(coord);
+            const int hDist = std::max(
+                std::abs(coord.x - newCenter.x),
+                std::abs(coord.z - newCenter.z));
+            if (hDist > viewRadius_ + UNLOAD_HYSTERESIS) unloadList.push_back(coord);
         }
     }
     for (const auto& c : unloadList) unloadChunk(c);
 
-    // TODO(Y-axis): outer loop over dy when height streaming is enabled.
+    pendingGenQueue_.clear();
+
     for (int dz = -viewRadius_; dz <= viewRadius_; ++dz) {
         for (int dx = -viewRadius_; dx <= viewRadius_; ++dx) {
-            const ChunkCoord coord{newCenter.x + dx, 0, newCenter.z + dz};
+            const int cx = newCenter.x + dx;
+            const int cz = newCenter.z + dz;
+            const int baseX = cx * CHUNK_SIZE_X;
+            const int baseZ = cz * CHUNK_SIZE_Z;
 
-            {
-                std::shared_lock lock(chunksMutex_);
-                if (chunks_.find(coord) != chunks_.end()) continue;
+            int minH = WORLD_MAX_Y, maxH = 0;
+            for (int sz = 0; sz < 4; ++sz) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    const int px = baseX + (sx * (CHUNK_SIZE_X - 1)) / 3;
+                    const int pz = baseZ + (sz * (CHUNK_SIZE_Z - 1)) / 3;
+                    const int h = heightmap_->heightAt(px, pz);
+                    minH = std::min(minH, h);
+                    maxH = std::max(maxH, h);
+                }
             }
-            if (inFlightGen_.find(coord) != inFlightGen_.end()) continue;
-            enqueueGenerate(coord);
+            minH -= 16;
+            maxH += 16;
+
+            for (int cy = 0; cy < WORLD_CHUNKS_Y; ++cy) {
+                const int chunkYMin = cy * CHUNK_SIZE_Y;
+                if (chunkYMin > maxH) break;
+
+                const ChunkCoord coord{cx, cy, cz};
+
+                {
+                    std::shared_lock lock(chunksMutex_);
+                    if (chunks_.find(coord) != chunks_.end()) continue;
+                }
+                if (inFlightGen_.find(coord) != inFlightGen_.end()) continue;
+
+                pendingGenQueue_.push_back(coord);
+            }
         }
     }
+
+    std::sort(pendingGenQueue_.begin(), pendingGenQueue_.end(),
+        [center = newCenter](const ChunkCoord& a, const ChunkCoord& b) {
+            const int da = (a.x - center.x) * (a.x - center.x)
+                         + (a.z - center.z) * (a.z - center.z);
+            const int db = (b.x - center.x) * (b.x - center.x)
+                         + (b.z - center.z) * (b.z - center.z);
+            if (da != db) return da < db;
+            return a.y < b.y;
+        });
 }
 
 void World::update(const glm::vec3& cameraPos) {
@@ -272,28 +347,53 @@ void World::update(const glm::vec3& cameraPos) {
         floorDiv(static_cast<int>(std::floor(cameraPos.z)), CHUNK_SIZE_Z)
     };
 
-    bool firstFill = false;
-    {
-        std::shared_lock lock(chunksMutex_);
-        firstFill = chunks_.empty();
-    }
-    const bool moved = (newCenter != centerChunk_);
+    const bool moved =
+        (newCenter.x != lastStreamCenter_.x) ||
+        (newCenter.z != lastStreamCenter_.z);
 
-    if (firstFill || moved) {
+    if (moved) {
         queueChunkStreaming(newCenter);
-        centerChunk_ = newCenter;
+        lastStreamCenter_ = newCenter;
     }
 
-    std::vector<ChunkCoord> toMesh;
-    toMesh.reserve(dirtyChunks_.size());
-    for (const auto& coord : dirtyChunks_) {
-        if (inFlightMesh_.find(coord) != inFlightMesh_.end()) continue;
-        std::shared_lock lock(chunksMutex_);
-        if (chunks_.find(coord) == chunks_.end()) continue;
-        toMesh.push_back(coord);
+    int genCount = 0;
+    while (!pendingGenQueue_.empty() && genCount < MAX_GEN_PER_FRAME) {
+        const ChunkCoord coord = pendingGenQueue_.front();
+        pendingGenQueue_.pop_front();
+
+        {
+            std::shared_lock lock(chunksMutex_);
+            if (chunks_.find(coord) != chunks_.end()) continue;
+        }
+        if (inFlightGen_.find(coord) != inFlightGen_.end()) continue;
+
+        enqueueGenerate(coord);
+        ++genCount;
     }
-    dirtyChunks_.clear();
-    for (const auto& c : toMesh) enqueueMesh(c);
+
+    if (!dirtyChunks_.empty()) {
+        int meshCount = 0;
+        std::vector<ChunkCoord> remain;
+        remain.reserve(dirtyChunks_.size());
+        {
+            std::shared_lock lock(chunksMutex_);
+            for (const auto& coord : dirtyChunks_) {
+                if (meshCount >= MAX_MESH_PER_FRAME) {
+                    remain.push_back(coord);
+                    continue;
+                }
+                if (inFlightMesh_.find(coord) != inFlightMesh_.end()) {
+                    remain.push_back(coord);
+                    continue;
+                }
+                if (chunks_.find(coord) == chunks_.end()) continue;
+                enqueueMesh(coord);
+                ++meshCount;
+            }
+        }
+        dirtyChunks_.clear();
+        for (const auto& c : remain) dirtyChunks_.insert(c);
+    }
 }
 
 size_t World::totalChunkCount() const {
@@ -301,4 +401,4 @@ size_t World::totalChunkCount() const {
     return chunks_.size();
 }
 
-} // namespace world
+}

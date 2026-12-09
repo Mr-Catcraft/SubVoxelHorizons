@@ -108,7 +108,7 @@ void main() {
                 hizMax = max(hizMax, texture(hizTex, uvs[i]).r);
             }
 
-            if (hizMax > 0.0 && hizMax < minZ) {
+            if (hizMax > 0.0 && hizMax + 0.005 < minZ) {
                 visible = false;
             }
         }

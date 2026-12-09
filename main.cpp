@@ -98,7 +98,7 @@ int main() {
 
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
-        world::World world(8);
+        world::World world(6);
         core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, platform::getShaderDirectory());
         renderer.uploadWorldQuads(world);
 
@@ -166,7 +166,7 @@ int main() {
             const VkExtent2D ext = renderer.swapchainExtent();
             const float aspect = (ext.width > 0 && ext.height > 0) ? static_cast<float>(ext.width) / static_cast<float>(ext.height) : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
             const glm::mat4 view = glm::lookAt(camera.pos, camera.pos + camera.forward(), glm::vec3(0.0f, 1.0f, 0.0f));
-            glm::mat4 proj = glm::perspective(glm::radians(65.0f), aspect, 0.1f, 300.0f);
+            glm::mat4 proj = glm::perspective(glm::radians(65.0f), aspect, 0.1f, 500.0f);
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 

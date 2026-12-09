@@ -5,10 +5,13 @@
 
 namespace world {
 
-constexpr int CHUNK_SIZE_X = 16;
-constexpr int CHUNK_SIZE_Y = 16;
-constexpr int CHUNK_SIZE_Z = 16;
-constexpr int CHUNK_VOLUME = CHUNK_SIZE_X * CHUNK_SIZE_Y * CHUNK_SIZE_Z;
+constexpr int CHUNK_SIZE_X    = 16;
+constexpr int CHUNK_SIZE_Y    = 16;
+constexpr int CHUNK_SIZE_Z    = 16;
+constexpr int CHUNK_VOLUME    = CHUNK_SIZE_X * CHUNK_SIZE_Y * CHUNK_SIZE_Z;
+constexpr int WORLD_CHUNKS_Y  = 24;
+constexpr int WORLD_MAX_Y     = WORLD_CHUNKS_Y * CHUNK_SIZE_Y;
+constexpr int WORLD_SEA_LEVEL = 64;
 
 enum class BlockType : uint8_t {
     Air = 0,

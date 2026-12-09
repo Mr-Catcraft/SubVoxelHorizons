@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace world {
@@ -195,6 +196,12 @@ ChunkMeshData buildGreedyChunkMesh(const Chunk& chunk, const WorldVoxelSampler& 
     emitAxisGreedy(mesh, bx, by, bz, 1, -1, 3, sampler);
     emitAxisGreedy(mesh, bx, by, bz, 0,  1, 4, sampler);
     emitAxisGreedy(mesh, bx, by, bz, 0, -1, 5, sampler);
+
+    if (mesh.quads.size() > 3000) {
+        std::fprintf(stderr,
+            "[WARN] Chunk (%d,%d,%d) quads=%zu (near slot capacity 4096)\n",
+            chunk.chunkX(), chunk.chunkY(), chunk.chunkZ(), mesh.quads.size());
+    }
 
     return mesh;
 }

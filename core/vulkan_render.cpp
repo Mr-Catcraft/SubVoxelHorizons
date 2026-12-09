@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <stdexcept>
 
 namespace core {
@@ -43,14 +44,16 @@ void VulkanRenderer::recordCommandBuffer(
     if (hud_) hud_->updateTexture(cmd, metrics);
 
     if (!updates.empty()) {
+        auto* quadDst = static_cast<uint64_t*>(quadSsboMapped_);
+        auto* infoDst = static_cast<world::ChunkGPUInfo*>(chunkInfoSsboMapped_);
+
         for (const auto& upd : updates) {
             const uint32_t slot = upd.slotIndex;
             if (slot == world::ChunkSlotAllocator::INVALID_SLOT) continue;
 
             world::ChunkGPUInfo info{};
-            info.aabbMin = glm::vec4(0.0f);
-            info.aabbMax = glm::vec4(0.0f);
-            info.offsetCount = glm::uvec4(slot * world::World::QUAD_SLOT_CAPACITY, 0u, 0u, 0u);
+            info.offsetCount.x = slot * world::World::QUAD_SLOT_CAPACITY;
+            info.offsetCount.y = 0;
 
             if (!upd.mesh.quads.empty()) {
                 info.aabbMin = glm::vec4(
@@ -63,19 +66,18 @@ void VulkanRenderer::recordCommandBuffer(
                     static_cast<float>(world::CHUNK_SIZE_Z), 0.0f);
                 info.offsetCount.y = static_cast<uint32_t>(upd.mesh.quads.size());
 
-                const VkDeviceSize byteSize = static_cast<VkDeviceSize>(upd.mesh.quads.size()) * sizeof(uint64_t);
-                const VkDeviceSize byteOffset = static_cast<VkDeviceSize>(info.offsetCount.x) * sizeof(uint64_t);
-                vkCmdUpdateBuffer(cmd, quadSsbo_, byteOffset, byteSize, upd.mesh.quads.data());
+                std::memcpy(quadDst + info.offsetCount.x, upd.mesh.quads.data(),
+                            upd.mesh.quads.size() * sizeof(uint64_t));
             }
 
-            vkCmdUpdateBuffer(cmd, chunkInfoSsbo_,
-                static_cast<VkDeviceSize>(slot) * sizeof(world::ChunkGPUInfo),
-                sizeof(world::ChunkGPUInfo), &info);
+            infoDst[slot] = info;
         }
+
         VkMemoryBarrier bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        bar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        bar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
         bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        vkCmdPipelineBarrier(cmd,
+            VK_PIPELINE_STAGE_HOST_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
             VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT |
             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
@@ -111,9 +113,11 @@ void VulkanRenderer::recordCommandBuffer(
     clearValues[1].depthStencil = {1.0f, 0};
 
     VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rpBegin.renderPass = renderPass_; rpBegin.framebuffer = framebuffers_[imageIndex];
+    rpBegin.renderPass = renderPass_;
+    rpBegin.framebuffer = framebuffers_[imageIndex];
     rpBegin.renderArea = {{0, 0}, swapchainExtent_};
-    rpBegin.clearValueCount = 2; rpBegin.pClearValues = clearValues.data();
+    rpBegin.clearValueCount = 2;
+    rpBegin.pClearValues = clearValues.data();
     vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
 
     VkViewport vp{0, 0, static_cast<float>(swapchainExtent_.width), static_cast<float>(swapchainExtent_.height), 0, 1};

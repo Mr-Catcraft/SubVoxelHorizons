@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -36,6 +37,8 @@ public:
     static constexpr uint32_t QUAD_SLOT_CAPACITY = 4096;
     static constexpr int DEFAULT_VIEW_RADIUS = 8;
     static constexpr int UNLOAD_HYSTERESIS = 2;
+    static constexpr int MAX_GEN_PER_FRAME  = 32;
+    static constexpr int MAX_MESH_PER_FRAME = 32;
 
     explicit World(int viewRadius = DEFAULT_VIEW_RADIUS);
     ~World();
@@ -70,12 +73,16 @@ private:
 
     static int floorDiv(int a, int b);
     static int floorMod(int a, int b);
-
     void generateChunkTerrain(Chunk& chunk) const;
+
     uint8_t sampleWorldVoxel(int wx, int wy, int wz) const;
 
     int viewRadius_ = DEFAULT_VIEW_RADIUS;
-    glm::ivec3 centerChunk_{0, 0, 0};
+    glm::ivec3 lastStreamCenter_{
+        std::numeric_limits<int>::min(),
+        std::numeric_limits<int>::min(),
+        std::numeric_limits<int>::min()
+    };
 
     ChunkSlotAllocator slots_;
 
@@ -85,6 +92,7 @@ private:
     std::unordered_map<ChunkCoord, std::future<Chunk>, ChunkCoordHash> inFlightGen_;
     std::unordered_map<ChunkCoord, std::future<ChunkMeshData>, ChunkCoordHash> inFlightMesh_;
 
+    std::deque<ChunkCoord> pendingGenQueue_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> dirtyChunks_;
 
     std::vector<ChunkMeshUpdate> pendingUpdates_;

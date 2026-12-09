@@ -9,7 +9,7 @@
 namespace app {
 
 struct Camera {
-    glm::vec3 pos{20.0f, 18.0f, 38.0f};
+    glm::vec3 pos{20.0f, 120.0f, 38.0f};
     glm::vec3 velocity{0.0f};
     float yaw = -125.0f;
     float pitch = -22.0f;
