@@ -45,7 +45,8 @@ void VulkanRenderer::destroyAllWorldBuffers() {
     if (quadSsboMapped_) vkUnmapMemory(device_, quadSsboMemory_);
     if (quadSsbo_) vkDestroyBuffer(device_, quadSsbo_, nullptr);
     if (quadSsboMemory_) vkFreeMemory(device_, quadSsboMemory_, nullptr);
-    quadSsboCapacityBytes_ = 0; totalUploadedQuads_ = 0; totalChunks_ = 0;
+    quadSsboCapacityBytes_ = 0;
+    totalChunks_ = 0;
 }
 
 void VulkanRenderer::destroyHiZResources() {
@@ -77,7 +78,7 @@ void VulkanRenderer::ensureQuadSsbo(VkDeviceSize requiredBytes) {
 
 void VulkanRenderer::ensureChunkBuffers(uint32_t chunkCount) {
     const VkDeviceSize infoSize = static_cast<VkDeviceSize>(chunkCount) * sizeof(world::ChunkGPUInfo);
-    const VkDeviceSize indirectSize = static_cast<VkDeviceSize>(chunkCount) * sizeof(VkDrawIndirectCommand);
+    const VkDeviceSize indirectSize = static_cast<VkDeviceSize>(chunkCount) * 2 * sizeof(VkDrawIndirectCommand);
 
     if (chunkInfoSsbo_ == VK_NULL_HANDLE) {
         const VkDeviceSize infoAlloc = std::max<VkDeviceSize>(infoSize, 1024);
@@ -134,13 +135,13 @@ void VulkanRenderer::updateMaterialTable() {
     }
     MaterialTableUbo table{};
     for (auto& c : table.colors) c = glm::vec4(0.80f, 0.80f, 0.80f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Grass)]     = glm::vec4(0.28f, 0.78f, 0.32f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Dirt)]      = glm::vec4(0.55f, 0.36f, 0.20f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Stone)]     = glm::vec4(0.52f, 0.54f, 0.58f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Grass)] = glm::vec4(0.28f, 0.78f, 0.32f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Dirt)] = glm::vec4(0.55f, 0.36f, 0.20f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Stone)] = glm::vec4(0.52f, 0.54f, 0.58f, 1.0f);
     table.colors[static_cast<size_t>(world::BlockType::Glowstone)] = glm::vec4(1.00f, 0.86f, 0.42f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Sand)]      = glm::vec4(0.86f, 0.80f, 0.55f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Water)]     = glm::vec4(0.20f, 0.40f, 0.75f, 1.0f);
-    table.colors[static_cast<size_t>(world::BlockType::Snow)]      = glm::vec4(0.95f, 0.95f, 0.98f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Sand)] = glm::vec4(0.86f, 0.80f, 0.55f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Water)] = glm::vec4(0.20f, 0.40f, 0.75f, 1.0f);
+    table.colors[static_cast<size_t>(world::BlockType::Snow)] = glm::vec4(0.95f, 0.95f, 0.98f, 1.0f);
     std::memcpy(materialUboMapped_, &table, sizeof(MaterialTableUbo));
 }
 
@@ -148,14 +149,9 @@ void VulkanRenderer::uploadWorldQuads(const world::World& world) {
     totalChunks_ = world.slotCapacity();
     if (totalChunks_ == 0) return;
 
-    const VkDeviceSize quadBytes =
-        static_cast<VkDeviceSize>(totalChunks_) *
-        world::World::QUAD_SLOT_CAPACITY * sizeof(uint64_t);
+    const VkDeviceSize quadBytes = static_cast<VkDeviceSize>(totalChunks_) * world::World::QUAD_SLOT_CAPACITY * sizeof(uint64_t);
     ensureQuadSsbo(quadBytes);
     ensureChunkBuffers(totalChunks_);
-
-    std::cout << "[Vulkan] Allocated " << totalChunks_ << " chunk slots ("
-              << quadBytes / (1024 * 1024) << " MB quads SSBO)" << std::endl;
 }
 
 void VulkanRenderer::createCommandPoolAndBuffers() {
@@ -188,4 +184,4 @@ void VulkanRenderer::createSyncObjects() {
     }
 }
 
-} // namespace core
+}

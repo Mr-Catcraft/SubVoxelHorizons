@@ -114,8 +114,17 @@ void main() {
         }
     }
 
-    drawSSBO.commands[idx].vertexCount   = c.offsetCount.y * 6;
-    drawSSBO.commands[idx].instanceCount = (c.offsetCount.y > 0u && visible) ? 1u : 0u;
-    drawSSBO.commands[idx].firstVertex   = 0;
-    drawSSBO.commands[idx].firstInstance = idx;
+    DrawCommand solidCmd;
+    solidCmd.vertexCount = c.offsetCount.y * 6;
+    solidCmd.instanceCount = (visible && c.offsetCount.y > 0u) ? 1u : 0u;
+    solidCmd.firstVertex = 0;
+    solidCmd.firstInstance = idx;
+    drawSSBO.commands[idx] = solidCmd;
+
+    DrawCommand waterCmd;
+    waterCmd.vertexCount = c.offsetCount.z * 6;
+    waterCmd.instanceCount = (visible && c.offsetCount.z > 0u) ? 1u : 0u;
+    waterCmd.firstVertex = c.offsetCount.y * 6;
+    waterCmd.firstInstance = idx;
+    drawSSBO.commands[idx + chunkSSBO.chunks.length()] = waterCmd;
 }

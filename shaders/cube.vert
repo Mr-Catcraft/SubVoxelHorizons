@@ -3,6 +3,7 @@
 layout(push_constant) uniform PushConstants {
     mat4 viewProj;
     vec4 chunkOriginAndSun;
+    float time;
 } pc;
 
 layout(std430, set = 0, binding = 0) readonly buffer QuadBuffer {
@@ -24,6 +25,8 @@ layout(location = 1) flat out uint vBlockId;
 layout(location = 2) flat out uint vFlags;
 layout(location = 3) out float vAo;
 layout(location = 4) flat out float vSunShade;
+layout(location = 5) flat out float vTime;
+layout(location = 6) out vec3 vWorldPos;
 
 vec2 cornerUV(uint cornerId, float w, float h) {
     if (cornerId == 0u) return vec2(0.0, 0.0);
@@ -83,6 +86,8 @@ void main() {
     vFlags = flags;
     vAo = mix(0.65, 1.0, float(aoArr[cId]) / 3.0);
     vSunShade = pc.chunkOriginAndSun.w;
+    vTime = pc.time;
+    vWorldPos = worldPos;
 
     gl_Position = pc.viewProj * vec4(worldPos, 1.0);
 }

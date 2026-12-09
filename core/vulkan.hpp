@@ -17,17 +17,18 @@ namespace core {
 struct ChunkPushConstants {
     glm::mat4 viewProj;
     glm::vec4 chunkOriginAndSun;
-};
-
-struct HighlightPushConstants {
-    glm::mat4 viewProj;
-    glm::vec4 blockMin;
+    float time;
 };
 
 struct CullPushConstants {
     glm::mat4 viewProj;
     glm::vec4 camPosAndEnableView;
     glm::vec4 screenParams;
+};
+
+struct HighlightPushConstants {
+    glm::mat4 viewProj;
+    glm::vec4 blockMin;
 };
 
 struct MaterialTableUbo {
@@ -95,6 +96,7 @@ private:
     VkDescriptorSet worldDescSet_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
+    VkPipeline waterPipeline_ = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout computeDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool computeDescPool_ = VK_NULL_HANDLE;
@@ -128,7 +130,6 @@ private:
     VkDeviceMemory quadSsboMemory_ = VK_NULL_HANDLE;
     VkDeviceSize quadSsboCapacityBytes_ = 0;
     void* quadSsboMapped_ = nullptr;
-    uint32_t totalUploadedQuads_ = 0;
 
     VkBuffer chunkInfoSsbo_ = VK_NULL_HANDLE;
     VkDeviceMemory chunkInfoSsboMemory_ = VK_NULL_HANDLE;

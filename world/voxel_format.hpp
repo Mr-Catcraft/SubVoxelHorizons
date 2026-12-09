@@ -78,6 +78,8 @@ constexpr uint64_t packQuad(
 
 struct ChunkMeshData {
     std::vector<uint64_t> quads;
+    uint32_t waterOffset = 0;
+    uint32_t waterCount = 0;
 };
 
 }

@@ -7,7 +7,6 @@
 namespace core {
 
 namespace {
-
 std::vector<char> readBinaryFile(const std::string& path) {
     std::ifstream file(path, std::ios::ate | std::ios::binary);
     if (!file.is_open()) throw std::runtime_error("Failed to open shader file: " + path);
@@ -17,8 +16,7 @@ std::vector<char> readBinaryFile(const std::string& path) {
     file.read(buffer.data(), static_cast<std::streamsize>(fileSize));
     return buffer;
 }
-
-} // namespace
+}
 
 VkShaderModule VulkanRenderer::createShaderModule(const std::vector<char>& code) const {
     VkShaderModuleCreateInfo createInfo{};
@@ -36,8 +34,7 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
 
-    VkDescriptorSetLayoutCreateInfo setLayoutInfo{};
-    setLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    VkDescriptorSetLayoutCreateInfo setLayoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setLayoutInfo.bindingCount = 3;
     setLayoutInfo.pBindings = bindings.data();
     vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &worldDescLayout_);
@@ -45,16 +42,13 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1};
-
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
     poolInfo.poolSizeCount = 2;
     poolInfo.pPoolSizes = poolSizes.data();
     vkCreateDescriptorPool(device_, &poolInfo, nullptr, &worldDescPool_);
 
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocInfo.descriptorPool = worldDescPool_;
     allocInfo.descriptorSetCount = 1;
     allocInfo.pSetLayouts = &worldDescLayout_;
@@ -78,29 +72,58 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     rast.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    dss.depthTestEnable = VK_TRUE; dss.depthWriteEnable = VK_TRUE; dss.depthCompareOp = VK_COMPARE_OP_LESS;
-    VkPipelineColorBlendAttachmentState cba{};
-    cba.colorWriteMask = 0xF;
-    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, nullptr, 0, VK_FALSE, VK_LOGIC_OP_COPY, 1, &cba};
+
     VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    ds.dynamicStateCount = 2; ds.pDynamicStates = dyn;
+    ds.dynamicStateCount = 2;
+    ds.pDynamicStates = dyn;
 
     VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(ChunkPushConstants)};
     VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    plci.setLayoutCount = 1; plci.pSetLayouts = &worldDescLayout_;
-    plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &push;
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &worldDescLayout_;
+    plci.pushConstantRangeCount = 1;
+    plci.pPushConstantRanges = &push;
     vkCreatePipelineLayout(device_, &plci, nullptr, &pipelineLayout_);
 
-    VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    pci.stageCount = 2; pci.pStages = stages;
-    pci.pVertexInputState = &vin; pci.pInputAssemblyState = &ia;
-    pci.pViewportState = &vp; pci.pRasterizationState = &rast;
-    pci.pMultisampleState = &ms; pci.pDepthStencilState = &dss;
-    pci.pColorBlendState = &cb; pci.pDynamicState = &ds;
-    pci.layout = pipelineLayout_; pci.renderPass = renderPass_;
-    vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pci, nullptr, &graphicsPipeline_);
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = 0xF;
+
+    VkPipelineDepthStencilStateCreateInfo dssSolid{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    dssSolid.depthTestEnable = VK_TRUE;
+    dssSolid.depthWriteEnable = VK_TRUE;
+    dssSolid.depthCompareOp = VK_COMPARE_OP_LESS;
+
+    cba.blendEnable = VK_FALSE;
+    VkPipelineColorBlendStateCreateInfo cbSolid{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, nullptr, 0, VK_FALSE, VK_LOGIC_OP_COPY, 1, &cba};
+
+    VkGraphicsPipelineCreateInfo pciSolid{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    pciSolid.stageCount = 2; pciSolid.pStages = stages;
+    pciSolid.pVertexInputState = &vin; pciSolid.pInputAssemblyState = &ia;
+    pciSolid.pViewportState = &vp; pciSolid.pRasterizationState = &rast;
+    pciSolid.pMultisampleState = &ms; pciSolid.pDepthStencilState = &dssSolid;
+    pciSolid.pColorBlendState = &cbSolid; pciSolid.pDynamicState = &ds;
+    pciSolid.layout = pipelineLayout_; pciSolid.renderPass = renderPass_;
+    vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pciSolid, nullptr, &graphicsPipeline_);
+
+    cba.blendEnable = VK_TRUE;
+    cba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    cba.colorBlendOp = VK_BLEND_OP_ADD;
+    cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    cba.alphaBlendOp = VK_BLEND_OP_ADD;
+    VkPipelineColorBlendStateCreateInfo cbWater{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, nullptr, 0, VK_FALSE, VK_LOGIC_OP_COPY, 1, &cba};
+
+    VkPipelineDepthStencilStateCreateInfo dssWater{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    dssWater.depthTestEnable = VK_TRUE;
+    dssWater.depthWriteEnable = VK_FALSE;
+    dssWater.depthCompareOp = VK_COMPARE_OP_LESS;
+
+    VkGraphicsPipelineCreateInfo pciWater = pciSolid;
+    pciWater.pDepthStencilState = &dssWater;
+    pciWater.pColorBlendState = &cbWater;
+    vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pciWater, nullptr, &waterPipeline_);
 
     vkDestroyShaderModule(device_, vertModule, nullptr);
     vkDestroyShaderModule(device_, fragModule, nullptr);
@@ -208,8 +231,7 @@ void VulkanRenderer::createHiZResources() {
     toDst.image = hizImage_;
     toDst.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &toDst);
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
 
     VkClearColorValue clearColor{};
     clearColor.float32[0] = 1.0f;
@@ -225,9 +247,7 @@ void VulkanRenderer::createHiZResources() {
     toRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &toRead);
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toRead);
 
     vkEndCommandBuffer(cmd);
 
@@ -335,4 +355,4 @@ void VulkanRenderer::createHighlightPipeline() {
     vkDestroyShaderModule(device_, frag, nullptr);
 }
 
-} // namespace core
+}

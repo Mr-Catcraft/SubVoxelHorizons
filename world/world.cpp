@@ -20,7 +20,9 @@ uint32_t computeMaxSlots(int viewRadius) {
 
 }
 
-World::World(int viewRadius): viewRadius_(std::max(1, viewRadius)), slots_(computeMaxSlots(std::max(1, viewRadius))) {
+World::World(int viewRadius)
+    : viewRadius_(std::max(1, viewRadius)),
+      slots_(computeMaxSlots(std::max(1, viewRadius))) {
     terrainGen_ = std::make_unique<gen::TerrainGenerator>(12345ULL);
     climate_ = std::make_unique<gen::ClimateSampler>(12345ULL);
     unsigned int hw = std::thread::hardware_concurrency();
@@ -59,6 +61,11 @@ void World::generateChunkTerrain(Chunk& chunk) const {
 
             BlockType topBlock, fillerBlock;
             terrainGen_->getSurfaceBlocks(climate, biome, topBlock, fillerBlock);
+
+            if (h <= WORLD_SEA_LEVEL) {
+                topBlock = BlockType::Sand;
+                fillerBlock = BlockType::Sand;
+            }
 
             for (int ly = 0; ly < CHUNK_SIZE_Y; ++ly) {
                 const int wy = baseY + ly;

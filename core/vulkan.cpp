@@ -33,12 +33,14 @@ VulkanRenderer::~VulkanRenderer() {
     if (highlightPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
     if (highlightDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
 
+    if (waterPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, waterPipeline_, nullptr);
+    if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
+
     if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
     if (computePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, computePipeline_, nullptr);
     if (computePipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, computePipelineLayout_, nullptr);
     if (computeDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, computeDescPool_, nullptr);
     if (computeDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, computeDescLayout_, nullptr);
-    if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
     if (pipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
     if (worldDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, worldDescPool_, nullptr);
     if (worldDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, worldDescLayout_, nullptr);
@@ -71,17 +73,9 @@ void VulkanRenderer::initVulkan() {
     createSyncObjects();
 }
 
-void VulkanRenderer::waitIdle() {
-    if (device_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device_);
-}
-
-void VulkanRenderer::onResize(uint32_t width, uint32_t height) {
-    width_ = width;
-    height_ = height;
-    framebufferResized_ = true;
-}
-
+void VulkanRenderer::waitIdle() { if (device_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device_); }
+void VulkanRenderer::onResize(uint32_t width, uint32_t height) { width_ = width; height_ = height; framebufferResized_ = true; }
 std::string VulkanRenderer::gpuName() const { return gpuName_; }
 VkExtent2D VulkanRenderer::swapchainExtent() const { return swapchainExtent_; }
 
-} // namespace core
+}

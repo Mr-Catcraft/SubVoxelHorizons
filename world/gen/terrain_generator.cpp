@@ -1,5 +1,7 @@
 #include "world/gen/terrain_generator.hpp"
 
+#include <glm/glm.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -26,6 +28,18 @@ int TerrainGenerator::heightAt(float x, float z, const Climate& c) const {
     if (c.continentalness > 0.0f) {
         height += midNoise_.sample(x, z) * 14.0f * erosionFactor;
         height += detailNoise_.sample(x, z) * 3.0f * erosionFactor;
+    }
+
+    const float river = c.riverNoise;
+    const float riverWidth = 0.08f;
+
+    if (std::abs(river) < riverWidth) {
+        const float depthFactor = 1.0f - (std::abs(river) / riverWidth);
+        const float riverbedHeight = static_cast<float>(WORLD_SEA_LEVEL) - 2.0f;
+
+        if (height > riverbedHeight) {
+            height = glm::mix(height, riverbedHeight, depthFactor);
+        }
     }
 
     const int yi = static_cast<int>(std::floor(height));
