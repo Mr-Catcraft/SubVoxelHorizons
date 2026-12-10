@@ -99,7 +99,8 @@ set(SHADER_FILES
     shaders/cull.comp shaders/hiz_build.comp
     shaders/hud_bg.vert shaders/hud_bg.frag
     shaders/hud_text.vert shaders/hud_text.frag
-    shaders/highlight.vert shaders/highlight.frag)
+    shaders/highlight.vert shaders/highlight.frag
+    shaders/sky.vert shaders/sky.frag)
 set(SHADER_OUTPUTS "")
 foreach(SHADER ${SHADER_FILES})
     get_filename_component(SHADER_NAME ${SHADER} NAME)

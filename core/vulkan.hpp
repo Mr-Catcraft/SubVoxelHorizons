@@ -17,7 +17,14 @@ namespace core {
 struct ChunkPushConstants {
     glm::mat4 viewProj;
     glm::vec4 chunkOriginAndSun;
+    glm::vec4 camPos;
     float time;
+};
+
+struct SkyPushConstants {
+    glm::mat4 invViewProj;
+    glm::vec4 camPos;
+    glm::vec4 sunDir;
 };
 
 struct CullPushConstants {
@@ -107,6 +114,9 @@ private:
     VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
     VkPipeline waterPipeline_ = VK_NULL_HANDLE;
 
+    VkPipelineLayout skyPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline skyPipeline_ = VK_NULL_HANDLE;
+
     VkDescriptorSetLayout computeDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool computeDescPool_ = VK_NULL_HANDLE;
     VkDescriptorSet computeDescSet_ = VK_NULL_HANDLE;
@@ -178,6 +188,7 @@ private:
     void createRenderPass();
     void createWorldDescriptorsAndPipeline();
     void createComputeDescriptorsAndPipeline();
+    void createSkyPipeline();
     void createHiZResources();
     void createHiZBuildPipeline();
     void createHighlightPipeline();
@@ -198,13 +209,7 @@ private:
 
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
-    void createPersistentBuffer(
-        VkDeviceSize size,
-        VkBufferUsageFlags usage,
-        VkBuffer& buffer,
-        VkDeviceMemory& memory,
-        void** mappedPtr
-    ) const;
+    void createPersistentBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory, void** mappedPtr) const;
     void recordHiZBuild(VkCommandBuffer cmd);
     void recordCommandBuffer(
         VkCommandBuffer cmd,

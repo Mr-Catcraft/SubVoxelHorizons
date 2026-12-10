@@ -101,7 +101,7 @@ void VulkanRenderer::recordCommandBuffer(
     }
 
     std::array<VkClearValue, 2> clearValues{};
-    clearValues[0].color = {{0.45f, 0.68f, 0.92f, 1.0f}};
+    clearValues[0].color = {{0.0f, 0.0f, 0.0f, 1.0f}};
     clearValues[1].depthStencil = {1.0f, 0};
 
     VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -117,12 +117,23 @@ void VulkanRenderer::recordCommandBuffer(
     VkRect2D sc{{0, 0}, swapchainExtent_};
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
+    SkyPushConstants skyPc{};
+    skyPc.invViewProj = glm::inverse(viewProj);
+    skyPc.camPos = glm::vec4(camPos, 1.0f);
+    skyPc.sunDir = glm::vec4(glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f)), 0.0f);
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
+    vkCmdPushConstants(cmd, skyPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc), &skyPc);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+
     if (totalChunks_ > 0 && quadSsbo_ != VK_NULL_HANDLE) {
         ChunkPushConstants pc{};
         pc.viewProj = viewProj;
         pc.chunkOriginAndSun = glm::vec4(0.0f, 0.0f, 0.0f, computeSunShadeFactor());
+        pc.camPos = glm::vec4(camPos, 1.0f);
         pc.time = static_cast<float>(glfwGetTime());
-        vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
+
+        vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSet_, 0, nullptr);
@@ -210,8 +221,8 @@ void VulkanRenderer::drawFrame(
         throw std::runtime_error("Failed to acquire Swapchain image");
 
     const uint32_t worldQuads = static_cast<uint32_t>(world.totalQuadCount());
-    metrics.visibleChunks = totalChunks_;
-    metrics.totalChunks = static_cast<uint32_t>(world.totalChunkCount());
+    metrics.visibleChunks = static_cast<uint32_t>(world.totalChunkCount());
+    metrics.totalChunks = totalChunks_;
     metrics.renderedQuads = worldQuads;
     metrics.totalWorldQuads = worldQuads;
     metrics.renderedTriangles = worldQuads * 2u;
@@ -220,8 +231,7 @@ void VulkanRenderer::drawFrame(
 
     vkResetFences(device_, 1, &inFlightFences_[currentFrame_]);
     vkResetCommandBuffer(commandBuffers_[currentFrame_], 0);
-    recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewProj, camPos,
-        camAngularVel, highlightBlock, world.pendingUpdates(), metrics);
+    recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewProj, camPos, camAngularVel, highlightBlock, world.pendingUpdates(), metrics);
 
     VkSemaphore waitSemaphores[] = {imageAvailableSemaphores_[currentFrame_]};
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};

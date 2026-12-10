@@ -31,6 +31,8 @@ VulkanRenderer::~VulkanRenderer() {
     if (highlightPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, highlightPipeline_, nullptr);
     if (highlightPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
     if (highlightDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
+    if (skyPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, skyPipeline_, nullptr);
+    if (skyPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr);
     if (waterPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, waterPipeline_, nullptr);
     if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
     if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
@@ -61,6 +63,7 @@ void VulkanRenderer::initVulkan() {
     hud_->onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
     createWorldDescriptorsAndPipeline();
     createComputeDescriptorsAndPipeline();
+    createSkyPipeline();
     createCommandPoolAndBuffers();
     createHiZResources();
     createHiZBuildPipeline();
