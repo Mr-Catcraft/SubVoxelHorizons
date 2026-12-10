@@ -256,6 +256,7 @@ DebugHud::~DebugHud() {
 void DebugHud::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
     swapchainFormat_ = format;
     extent_ = extent;
+    uiScale_ = std::max(0.75f, static_cast<float>(extent.height) / 1080.0f);
     cachedSignature_.clear();
 }
 
@@ -419,8 +420,7 @@ void DebugHud::initPipelines() {
     depthStencil.depthWriteEnable = VK_FALSE;
 
     VkPipelineColorBlendAttachmentState blendAttachment{};
-    blendAttachment.colorWriteMask =
-        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     blendAttachment.blendEnable = VK_TRUE;
     blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -777,9 +777,10 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
         return;
     }
 
-    const int scale = 2;
-    const int lineHeight = 8 * scale + 2;
-    const int pad = 6;
+    const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
+    const int lineHeight = 8 * scale + std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
+    const int pad = std::max(3, static_cast<int>(std::round(6.0f * uiScale_)));
+
     const std::vector<std::string> lines = buildHudLines(metrics);
 
     size_t maxChars = 0;
@@ -787,8 +788,8 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
         maxChars = std::max(maxChars, s.size());
     }
 
-    const int boxX = 10;
-    const int boxY = 10;
+    const int boxX = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
+    const int boxY = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
     const int boxW = static_cast<int>(maxChars) * 8 * scale + pad * 2;
     const int boxH = static_cast<int>(lines.size()) * lineHeight + pad * 2 - 2;
 

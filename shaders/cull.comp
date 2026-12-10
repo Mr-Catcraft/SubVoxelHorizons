@@ -6,6 +6,7 @@ layout(push_constant) uniform PushConstants {
     mat4 viewProj;
     vec4 camPosAndEnableView;
     vec4 screenParams;
+    vec4 camAngVel;
 } pc;
 
 struct ChunkInfo {
@@ -33,7 +34,8 @@ layout(set = 0, binding = 2) uniform sampler2D hizTex;
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    if (idx >= chunkSSBO.chunks.length()) return;
+    uint totalChunks = uint(chunkSSBO.chunks.length());
+    if (idx >= totalChunks) return;
 
     ChunkInfo c = chunkSSBO.chunks[idx];
     vec3 bMin = c.aabbMin.xyz;
@@ -93,6 +95,15 @@ void main() {
         }
 
         if (anyInFront) {
+            float angSpeed = length(pc.camAngVel.xy);
+            vec2 aabbSize = maxUV - minUV;
+            float margin = angSpeed * 0.05;
+            margin += dot(aabbSize, vec2(0.05));
+            margin = clamp(margin, 0.005, 0.15);
+
+            minUV -= vec2(margin);
+            maxUV += vec2(margin);
+
             const float bias = 0.0005;
             minZ -= bias;
 
@@ -108,23 +119,26 @@ void main() {
                 hizMax = max(hizMax, texture(hizTex, uvs[i]).r);
             }
 
-            if (hizMax > 0.0 && hizMax + 0.005 < minZ) {
+            float occlusionBias = 0.005 + angSpeed * 0.02;
+            occlusionBias = min(occlusionBias, 0.15);
+
+            if (hizMax > 0.0 && hizMax + occlusionBias < minZ) {
                 visible = false;
             }
         }
     }
 
     DrawCommand solidCmd;
-    solidCmd.vertexCount = c.offsetCount.y * 6;
+    solidCmd.vertexCount   = c.offsetCount.y * 6;
     solidCmd.instanceCount = (visible && c.offsetCount.y > 0u) ? 1u : 0u;
-    solidCmd.firstVertex = 0;
+    solidCmd.firstVertex   = 0;
     solidCmd.firstInstance = idx;
     drawSSBO.commands[idx] = solidCmd;
 
     DrawCommand waterCmd;
-    waterCmd.vertexCount = c.offsetCount.z * 6;
+    waterCmd.vertexCount   = c.offsetCount.z * 6;
     waterCmd.instanceCount = (visible && c.offsetCount.z > 0u) ? 1u : 0u;
-    waterCmd.firstVertex = c.offsetCount.y * 6;
+    waterCmd.firstVertex   = c.offsetCount.y * 6;
     waterCmd.firstInstance = idx;
-    drawSSBO.commands[idx + chunkSSBO.chunks.length()] = waterCmd;
+    drawSSBO.commands[idx + totalChunks] = waterCmd;
 }

@@ -20,9 +20,7 @@ uint32_t computeMaxSlots(int viewRadius) {
 
 }
 
-World::World(int viewRadius)
-    : viewRadius_(std::max(1, viewRadius)),
-      slots_(computeMaxSlots(std::max(1, viewRadius))) {
+World::World(int viewRadius): viewRadius_(std::max(1, viewRadius)), slots_(computeMaxSlots(std::max(1, viewRadius))) {
     terrainGen_ = std::make_unique<gen::TerrainGenerator>(12345ULL);
     climate_ = std::make_unique<gen::ClimateSampler>(12345ULL);
     unsigned int hw = std::thread::hardware_concurrency();
@@ -143,7 +141,7 @@ void World::enqueueMesh(const ChunkCoord& coord) {
         }
     }
 
-    inFlightMesh_.emplace(coord, pool_->enqueue([this, coord, snap, bx, by, bz]() {
+    inFlightMesh_.emplace(coord, pool_->enqueue([this, coord, snap, bx, by, bz]() -> std::shared_ptr<ChunkMeshData> {
         WorldVoxelSampler sampler = [snap, bx, by, bz](int wx, int wy, int wz) -> uint8_t {
             const int sx = wx - bx + 1;
             const int sy = wy - by + 1;
@@ -155,7 +153,9 @@ void World::enqueueMesh(const ChunkCoord& coord) {
         };
 
         Chunk coordHolder(coord.x, coord.y, coord.z);
-        return buildGreedyChunkMesh(coordHolder, sampler);
+        auto result = std::make_shared<ChunkMeshData>(
+            buildGreedyChunkMesh(coordHolder, sampler));
+        return result;
     }));
 }
 
@@ -255,7 +255,7 @@ void World::drainCompletedGens() {
 
 void World::drainCompletedMeshes() {
     std::vector<ChunkCoord> done;
-    std::vector<std::pair<ChunkCoord, ChunkMeshData>> results;
+    std::vector<std::pair<ChunkCoord, std::shared_ptr<ChunkMeshData>>> results;
 
     for (auto& [coord, fut] : inFlightMesh_) {
         if (fut.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) continue;
@@ -266,13 +266,14 @@ void World::drainCompletedMeshes() {
     if (results.empty()) return;
 
     std::unique_lock lock(chunksMutex_);
-    for (auto& [coord, mesh] : results) {
+    for (auto& [coord, meshPtr] : results) {
         auto it = chunks_.find(coord);
         if (it == chunks_.end()) continue;
 
-        const uint32_t oldQuads = static_cast<uint32_t>(it->second.mesh.quads.size());
-        const uint32_t newQuads = static_cast<uint32_t>(mesh.quads.size());
-        it->second.mesh = std::move(mesh);
+        const uint32_t oldQuads = it->second.mesh ? static_cast<uint32_t>(it->second.mesh->quads.size()) : 0u;
+        const uint32_t newQuads = static_cast<uint32_t>(meshPtr->quads.size());
+
+        it->second.mesh = std::move(meshPtr);
 
         ChunkMeshUpdate update;
         update.slotIndex = it->second.slotIndex;
@@ -292,9 +293,7 @@ void World::unloadChunk(const ChunkCoord& coord) {
         auto it = chunks_.find(coord);
         if (it == chunks_.end()) return;
         slot = it->second.slotIndex;
-        totalQuads_.fetch_sub(
-            static_cast<uint32_t>(it->second.mesh.quads.size()),
-            std::memory_order_relaxed);
+        totalQuads_.fetch_sub(it->second.mesh ? static_cast<uint32_t>(it->second.mesh->quads.size()) : 0u, std::memory_order_relaxed);
         chunks_.erase(it);
     }
     slots_.release(coord);
@@ -302,6 +301,7 @@ void World::unloadChunk(const ChunkCoord& coord) {
     ChunkMeshUpdate clearUpdate;
     clearUpdate.slotIndex = slot;
     clearUpdate.coord = coord;
+    clearUpdate.mesh = std::make_shared<ChunkMeshData>();
     pendingUpdates_.push_back(std::move(clearUpdate));
 }
 
@@ -318,8 +318,6 @@ void World::queueChunkStreaming(const glm::ivec3& newCenter) {
     }
     for (const auto& c : unloadList) unloadChunk(c);
 
-    pendingGenQueue_.clear();
-
     for (int dz = -viewRadius_; dz <= viewRadius_; ++dz) {
         for (int dx = -viewRadius_; dx <= viewRadius_; ++dx) {
             const int cx = newCenter.x + dx;
@@ -328,10 +326,10 @@ void World::queueChunkStreaming(const glm::ivec3& newCenter) {
             const int baseZ = cz * CHUNK_SIZE_Z;
 
             int minH = WORLD_MAX_Y, maxH = 0;
-            for (int sz = 0; sz < 8; ++sz) {
-                for (int sx = 0; sx < 8; ++sx) {
-                    const int px = baseX + (sx * (CHUNK_SIZE_X - 1)) / 7;
-                    const int pz = baseZ + (sz * (CHUNK_SIZE_Z - 1)) / 7;
+            for (int sz = 0; sz < 4; ++sz) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    const int px = baseX + (sx * (CHUNK_SIZE_X - 1)) / 3;
+                    const int pz = baseZ + (sz * (CHUNK_SIZE_Z - 1)) / 3;
                     const auto cl = climate_->sample(static_cast<float>(px), static_cast<float>(pz));
                     const int h = terrainGen_->heightAt(static_cast<float>(px), static_cast<float>(pz), cl);
                     minH = std::min(minH, h);
@@ -347,26 +345,19 @@ void World::queueChunkStreaming(const glm::ivec3& newCenter) {
 
                 const ChunkCoord coord{cx, cy, cz};
 
+                if (pendingGenSet_.find(coord) != pendingGenSet_.end()) continue;
                 {
                     std::shared_lock lock(chunksMutex_);
                     if (chunks_.find(coord) != chunks_.end()) continue;
                 }
                 if (inFlightGen_.find(coord) != inFlightGen_.end()) continue;
 
-                pendingGenQueue_.push_back(coord);
+                const int d2 = dx * dx + dz * dz;
+                pendingGenQueue_.push({coord, d2});
+                pendingGenSet_.insert(coord);
             }
         }
     }
-
-    std::sort(pendingGenQueue_.begin(), pendingGenQueue_.end(),
-        [center = newCenter](const ChunkCoord& a, const ChunkCoord& b) {
-            const int da = (a.x - center.x) * (a.x - center.x)
-                         + (a.z - center.z) * (a.z - center.z);
-            const int db = (b.x - center.x) * (b.x - center.x)
-                         + (b.z - center.z) * (b.z - center.z);
-            if (da != db) return da < db;
-            return a.y < b.y;
-        });
 }
 
 void World::update(const glm::vec3& cameraPos) {
@@ -390,16 +381,17 @@ void World::update(const glm::vec3& cameraPos) {
 
     int genCount = 0;
     while (!pendingGenQueue_.empty() && genCount < MAX_GEN_PER_FRAME) {
-        const ChunkCoord coord = pendingGenQueue_.front();
-        pendingGenQueue_.pop_front();
+        const GenTask task = pendingGenQueue_.top();
+        pendingGenQueue_.pop();
+        pendingGenSet_.erase(task.coord);
 
         {
             std::shared_lock lock(chunksMutex_);
-            if (chunks_.find(coord) != chunks_.end()) continue;
+            if (chunks_.find(task.coord) != chunks_.end()) continue;
         }
-        if (inFlightGen_.find(coord) != inFlightGen_.end()) continue;
+        if (inFlightGen_.find(task.coord) != inFlightGen_.end()) continue;
 
-        enqueueGenerate(coord);
+        enqueueGenerate(task.coord);
         ++genCount;
     }
 

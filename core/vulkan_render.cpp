@@ -9,9 +9,7 @@ namespace core {
 
 namespace {
 float computeSunShadeFactor() {
-    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f));
-    const float dirLight = std::clamp(sunDir.y, 0.25f, 1.0f);
-    return 0.85f + (1.15f - 0.85f) * dirLight;
+    return 0.85f + (1.15f - 0.85f) * std::clamp(glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f)).y, 0.25f, 1.0f);
 }
 }
 
@@ -32,7 +30,7 @@ void VulkanRenderer::recordHiZBuild(VkCommandBuffer cmd) {
 
 void VulkanRenderer::recordCommandBuffer(
     VkCommandBuffer cmd, uint32_t imageIndex, const glm::mat4& viewProj,
-    const glm::vec3& camPos, const glm::vec4& highlightBlock,
+    const glm::vec3& camPos, const glm::vec2& camAngularVel, const glm::vec4& highlightBlock,
     const std::vector<world::ChunkMeshUpdate>& updates, gui::DebugMetrics& metrics)
 {
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -50,11 +48,11 @@ void VulkanRenderer::recordCommandBuffer(
 
             world::ChunkGPUInfo info{};
             info.offsetCount.x = slot * world::World::QUAD_SLOT_CAPACITY;
-            info.offsetCount.y = upd.mesh.waterOffset;
-            info.offsetCount.z = upd.mesh.waterCount;
+            info.offsetCount.y = upd.mesh ? upd.mesh->waterOffset : 0u;
+            info.offsetCount.z = upd.mesh ? upd.mesh->waterCount : 0u;
             info.offsetCount.w = 0;
 
-            if (!upd.mesh.quads.empty()) {
+            if (upd.mesh && !upd.mesh->quads.empty()) {
                 info.aabbMin = glm::vec4(
                     static_cast<float>(upd.coord.x * world::CHUNK_SIZE_X),
                     static_cast<float>(upd.coord.y * world::CHUNK_SIZE_Y),
@@ -64,8 +62,7 @@ void VulkanRenderer::recordCommandBuffer(
                     static_cast<float>(world::CHUNK_SIZE_Y),
                     static_cast<float>(world::CHUNK_SIZE_Z), 0.0f);
 
-                std::memcpy(quadDst + info.offsetCount.x, upd.mesh.quads.data(),
-                            upd.mesh.quads.size() * sizeof(uint64_t));
+                std::memcpy(quadDst + info.offsetCount.x, upd.mesh->quads.data(), upd.mesh->quads.size() * sizeof(uint64_t));
             }
             infoDst[slot] = info;
         }
@@ -88,11 +85,11 @@ void VulkanRenderer::recordCommandBuffer(
             static_cast<float>(swapchainExtent_.height),
             static_cast<float>(hizWidth_),
             static_cast<float>(hizHeight_));
+        pc.camAngVel = glm::vec4(camAngularVel.x, camAngularVel.y, 0.0f, 0.0f);
+
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
-            computePipelineLayout_, 0, 1, &computeDescSet_, 0, nullptr);
-        vkCmdPushConstants(cmd, computePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT,
-            0, sizeof(pc), &pc);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &computeDescSet_, 0, nullptr);
+        vkCmdPushConstants(cmd, computePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (totalChunks_ + 63) / 64, 1, 1);
 
         VkMemoryBarrier bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -125,7 +122,6 @@ void VulkanRenderer::recordCommandBuffer(
         pc.viewProj = viewProj;
         pc.chunkOriginAndSun = glm::vec4(0.0f, 0.0f, 0.0f, computeSunShadeFactor());
         pc.time = static_cast<float>(glfwGetTime());
-
         vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline_);
@@ -143,6 +139,19 @@ void VulkanRenderer::recordCommandBuffer(
         vkCmdPushConstants(cmd, highlightPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(hpc), &hpc);
         vkCmdDraw(cmd, 24, 1, 0, 0);
     }
+
+    vkCmdEndRenderPass(cmd);
+
+    VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    hudRp.renderPass = hudRenderPass_;
+    hudRp.framebuffer = hudFramebuffers_[imageIndex];
+    hudRp.renderArea = {{0, 0}, swapchainExtent_};
+    hudRp.clearValueCount = 0;
+    hudRp.pClearValues = nullptr;
+    vkCmdBeginRenderPass(cmd, &hudRp, VK_SUBPASS_CONTENTS_INLINE);
+
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &sc);
 
     if (hud_) hud_->renderInRenderPass(cmd, metrics);
     vkCmdEndRenderPass(cmd);
@@ -176,6 +185,7 @@ void VulkanRenderer::recordCommandBuffer(
 
 void VulkanRenderer::drawFrame(
     const glm::mat4& viewProj, const glm::vec3& camPos,
+    const glm::vec2& camAngularVel,
     const world::World& world, gui::DebugMetrics& metrics, const glm::vec4& highlightBlock)
 {
     ++frameCounter_;
@@ -211,7 +221,7 @@ void VulkanRenderer::drawFrame(
     vkResetFences(device_, 1, &inFlightFences_[currentFrame_]);
     vkResetCommandBuffer(commandBuffers_[currentFrame_], 0);
     recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewProj, camPos,
-        highlightBlock, world.pendingUpdates(), metrics);
+        camAngularVel, highlightBlock, world.pendingUpdates(), metrics);
 
     VkSemaphore waitSemaphores[] = {imageAvailableSemaphores_[currentFrame_]};
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};

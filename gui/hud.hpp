@@ -120,6 +120,7 @@ private:
     std::string cachedSignature_;
     int cachedBoxW_ = 0;
     int cachedBoxH_ = 0;
+    float uiScale_ = 1.0f;
 
     void initPipelines();
     void destroyPipelines();
@@ -129,6 +130,7 @@ private:
     void destroyTextImage();
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
+    VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
 
     static GlyphBitmap glyphForChar(char c);
     static void drawChar(

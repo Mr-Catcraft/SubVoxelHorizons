@@ -32,6 +32,8 @@ struct AppContext {
     double lastY = 0.0;
     bool breakRequested = false;
     bool placeRequested = false;
+
+    glm::vec2 camAngularVel{0,0};
 };
 
 void framebufferResizeCallback(GLFWwindow* window, int width, int height) {
@@ -82,8 +84,7 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     ctx->lastX = xpos;
     ctx->lastY = ypos;
     ctx->camera->targetYaw += static_cast<float>(dx) * ctx->camera->sensitivity;
-    ctx->camera->targetPitch = std::clamp(
-        ctx->camera->targetPitch + static_cast<float>(dy) * ctx->camera->sensitivity, -89.0f, 89.0f);
+    ctx->camera->targetPitch = std::clamp(ctx->camera->targetPitch + static_cast<float>(dy) * ctx->camera->sensitivity, -89.0f, 89.0f);
 }
 
 }
@@ -127,6 +128,10 @@ int main() {
         double currentFps = 0.0;
         double currentFrameMs = 0.0;
 
+        float prevYaw   = camera.yaw;
+        float prevPitch = camera.pitch;
+        glm::vec2 smoothedAngVel{0.0f, 0.0f};
+
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
 
@@ -146,6 +151,15 @@ int main() {
             }
 
             camera.update(window, dt);
+
+            const float yawDelta   = camera.yaw   - prevYaw;
+            const float pitchDelta = camera.pitch - prevPitch;
+            prevYaw   = camera.yaw;
+            prevPitch = camera.pitch;
+
+            const glm::vec2 instantAngVel(yawDelta / std::max(dt, 0.001f), pitchDelta / std::max(dt, 0.001f));
+            smoothedAngVel = glm::mix(smoothedAngVel, instantAngVel, 0.2f);
+
             world.update(camera.pos);
 
             const world::RaycastResult hit = world::raycastWorld(world, camera.pos, camera.forward(), 8.0f);
@@ -194,7 +208,7 @@ int main() {
 
             metrics.currentBiome = world::gen::biomeName(playerBiome);
 
-            renderer.drawFrame(viewProj, camera.pos, world, metrics, highlight);
+            renderer.drawFrame(viewProj, camera.pos, smoothedAngVel, world, metrics, highlight);
             world.clearPendingUpdates();
         }
 

@@ -1,12 +1,12 @@
 #include "core/vulkan.hpp"
 
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 
 namespace core {
 
-VulkanRenderer::VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t height, std::string shaderDir)
-    : window_(window), width_(width), height_(height), shaderDir_(std::move(shaderDir)) {
+VulkanRenderer::VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t height, std::string shaderDir): window_(window), width_(width), height_(height), shaderDir_(std::move(shaderDir)) {
     initVulkan();
 }
 
@@ -28,14 +28,11 @@ VulkanRenderer::~VulkanRenderer() {
     if (hizBuildPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, hizBuildPipelineLayout_, nullptr);
     if (hizBuildDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, hizBuildDescPool_, nullptr);
     if (hizBuildDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, hizBuildDescLayout_, nullptr);
-
     if (highlightPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, highlightPipeline_, nullptr);
     if (highlightPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
     if (highlightDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
-
     if (waterPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, waterPipeline_, nullptr);
     if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
-
     if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
     if (computePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, computePipeline_, nullptr);
     if (computePipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, computePipelineLayout_, nullptr);
@@ -57,6 +54,7 @@ void VulkanRenderer::initVulkan() {
     createLogicalDevice();
     createSwapchain();
     createImageViews();
+    createMsaaColorResources();
     createDepthResources();
     createRenderPass();
     hud_ = std::make_unique<gui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, renderPass_, shaderDir_);

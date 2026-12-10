@@ -52,6 +52,13 @@ void VulkanRenderer::pickPhysicalDevice() {
                 VkPhysicalDeviceProperties props{};
                 vkGetPhysicalDeviceProperties(dev, &props);
                 gpuName_ = props.deviceName;
+
+                VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+                if      (counts & VK_SAMPLE_COUNT_4_BIT) msaaSamples_ = VK_SAMPLE_COUNT_4_BIT;
+                else if (counts & VK_SAMPLE_COUNT_2_BIT) msaaSamples_ = VK_SAMPLE_COUNT_2_BIT;
+                else                                     msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+
+                std::cout << "[Vulkan] GPU: " << gpuName_ << ", MSAA: " << static_cast<int>(msaaSamples_) << "x" << std::endl;
                 return;
             }
         }

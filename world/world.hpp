@@ -2,9 +2,8 @@
 
 #include "world/chunk.hpp"
 #include "world/chunk_slot_allocator.hpp"
-#include "world/gen/terrain_generator.hpp"
 #include "world/gen/climate.hpp"
-#include "world/gen/biome.hpp"
+#include "world/gen/terrain_generator.hpp"
 #include "world/thread_pool.hpp"
 #include "world/voxel_format.hpp"
 
@@ -14,6 +13,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <queue>
 #include <shared_mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,7 +31,7 @@ struct ChunkGPUInfo {
 struct ChunkMeshUpdate {
     uint32_t slotIndex = 0;
     ChunkCoord coord{};
-    ChunkMeshData mesh;
+    std::shared_ptr<const ChunkMeshData> mesh;
 };
 
 class World {
@@ -64,8 +64,18 @@ public:
 private:
     struct ChunkEntry {
         Chunk chunk;
-        ChunkMeshData mesh;
+        std::shared_ptr<ChunkMeshData> mesh;
         uint32_t slotIndex = ChunkSlotAllocator::INVALID_SLOT;
+    };
+
+    struct GenTask {
+        ChunkCoord coord;
+        int32_t distSq;
+    };
+    struct GenTaskCmp {
+        bool operator()(const GenTask& a, const GenTask& b) const {
+            return a.distSq > b.distSq;
+        }
     };
 
     void drainCompletedGens();
@@ -95,9 +105,10 @@ private:
     std::unordered_map<ChunkCoord, ChunkEntry, ChunkCoordHash> chunks_;
 
     std::unordered_map<ChunkCoord, std::future<Chunk>, ChunkCoordHash> inFlightGen_;
-    std::unordered_map<ChunkCoord, std::future<ChunkMeshData>, ChunkCoordHash> inFlightMesh_;
+    std::unordered_map<ChunkCoord, std::future<std::shared_ptr<ChunkMeshData>>, ChunkCoordHash> inFlightMesh_;
 
-    std::deque<ChunkCoord> pendingGenQueue_;
+    std::priority_queue<GenTask, std::vector<GenTask>, GenTaskCmp> pendingGenQueue_;
+    std::unordered_set<ChunkCoord, ChunkCoordHash> pendingGenSet_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> dirtyChunks_;
 
     std::vector<ChunkMeshUpdate> pendingUpdates_;

@@ -14,10 +14,14 @@ struct CellFace {
     bool active = false;
     uint32_t blockId = 0;
     uint32_t flags2Bit = 0;
-    uint8_t ao = 3;
+    uint8_t ao[4] = {3, 3, 3, 3};
 
     bool operator==(const CellFace& o) const {
-        return active == o.active && blockId == o.blockId && flags2Bit == o.flags2Bit && ao == o.ao;
+        return active == o.active &&
+               blockId == o.blockId &&
+               flags2Bit == o.flags2Bit &&
+               ao[0] == o.ao[0] && ao[1] == o.ao[1] &&
+               ao[2] == o.ao[2] && ao[3] == o.ao[3];
     }
 };
 
@@ -36,7 +40,13 @@ uint8_t cornerAo(bool s1, bool s2, bool cr) {
     return static_cast<uint8_t>(3u - std::min<uint8_t>(3u, occ));
 }
 
-void emitAxisGreedy(std::vector<uint64_t>& solidOut, std::vector<uint64_t>& waterOut, int baseX, int baseY, int baseZ, int axis, int dir, uint32_t faceIndex, const WorldVoxelSampler& sample) {
+void emitAxisGreedy(
+    std::vector<uint64_t>& solidOut,
+    std::vector<uint64_t>& waterOut,
+    int baseX, int baseY, int baseZ,
+    int axis, int dir, uint32_t faceIndex,
+    const WorldVoxelSampler& sample)
+{
     const int uAxis = (axis + 1) % 3;
     const int vAxis = (axis + 2) % 3;
 
@@ -60,6 +70,9 @@ void emitAxisGreedy(std::vector<uint64_t>& solidOut, std::vector<uint64_t>& wate
         d[axis] = da; d[uAxis] = du; d[vAxis] = dv;
         return isSolid(sample(p.x + d[0], p.y + d[1], p.z + d[2]));
     };
+
+    const int CU[4] = {-1, +1, +1, -1};
+    const int CV[4] = {-1, -1, +1, +1};
 
     for (int s = 0; s < sliceCount; ++s) {
         std::fill(mask.begin(), mask.end(), CellFace{});
@@ -86,25 +99,24 @@ void emitAxisGreedy(std::vector<uint64_t>& solidOut, std::vector<uint64_t>& wate
                     if (selfWater && neighborWater) continue;
                 }
 
-                uint8_t aoSum = 0;
-                for (int cv : {-1, 1}) {
-                    for (int cu : {-1, 1}) {
-                        int du1[3]{}, du2[3]{}, dcr[3]{};
-                        du1[uAxis] = cu; du1[axis] = dir;
-                        du2[vAxis] = cv; du2[axis] = dir;
-                        dcr[uAxis] = cu; dcr[vAxis] = cv; dcr[axis] = dir;
-                        const bool s1 = sampleAt(s, u, v, du1[axis], du1[uAxis], du1[vAxis]);
-                        const bool s2 = sampleAt(s, u, v, du2[axis], du2[uAxis], du2[vAxis]);
-                        const bool cr = sampleAt(s, u, v, dcr[axis], dcr[uAxis], dcr[vAxis]);
-                        aoSum += cornerAo(s1, s2, cr);
-                    }
-                }
-
                 CellFace cf{};
                 cf.active = true;
                 cf.blockId = static_cast<uint32_t>(selfType);
                 cf.flags2Bit = static_cast<uint32_t>(unpackVoxelFlags(vox));
-                cf.ao = static_cast<uint8_t>(std::min<uint32_t>(3u, (aoSum + 2u) / 4u));
+
+                for (int i = 0; i < 4; ++i) {
+                    int du1[3]{}, du2[3]{}, dcr[3]{};
+                    du1[uAxis] = CU[i]; du1[axis] = dir;
+                    du2[vAxis] = CV[i]; du2[axis] = dir;
+                    dcr[uAxis] = CU[i]; dcr[vAxis] = CV[i]; dcr[axis] = dir;
+
+                    const bool s1 = sampleAt(s, u, v, du1[axis], du1[uAxis], du1[vAxis]);
+                    const bool s2 = sampleAt(s, u, v, du2[axis], du2[uAxis], du2[vAxis]);
+                    const bool cr = sampleAt(s, u, v, dcr[axis], dcr[uAxis], dcr[vAxis]);
+
+                    cf.ao[i] = cornerAo(s1, s2, cr);
+                }
+
                 mask[static_cast<size_t>(v * uSize + u)] = cf;
             }
         }
@@ -139,6 +151,16 @@ void emitAxisGreedy(std::vector<uint64_t>& solidOut, std::vector<uint64_t>& wate
                     }
                 }
 
+                const size_t idxTL = static_cast<size_t>(v * uSize + u);
+                const size_t idxTR = static_cast<size_t>(v * uSize + (u + w - 1));
+                const size_t idxBR = static_cast<size_t>((v + h - 1) * uSize + (u + w - 1));
+                const size_t idxBL = static_cast<size_t>((v + h - 1) * uSize + u);
+
+                const uint8_t aoTL = mask[idxTL].ao[0];
+                const uint8_t aoTR = mask[idxTR].ao[1];
+                const uint8_t aoBR = mask[idxBR].ao[2];
+                const uint8_t aoBL = mask[idxBL].ao[3];
+
                 const int planeCoord = (dir > 0) ? (s + 1) : s;
                 int originLocal[3]{};
                 originLocal[axis] = planeCoord;
@@ -146,10 +168,18 @@ void emitAxisGreedy(std::vector<uint64_t>& solidOut, std::vector<uint64_t>& wate
                 originLocal[vAxis] = v;
 
                 const uint64_t q = packQuad(
-                    static_cast<uint64_t>(originLocal[0]), static_cast<uint64_t>(originLocal[1]), static_cast<uint64_t>(originLocal[2]),
-                    static_cast<uint64_t>(w), static_cast<uint64_t>(h), static_cast<uint64_t>(faceIndex),
-                    static_cast<uint64_t>(target.blockId), static_cast<uint64_t>(target.flags2Bit),
-                    static_cast<uint64_t>(target.ao), static_cast<uint64_t>(target.ao), static_cast<uint64_t>(target.ao), static_cast<uint64_t>(target.ao)
+                    static_cast<uint64_t>(originLocal[0]),
+                    static_cast<uint64_t>(originLocal[1]),
+                    static_cast<uint64_t>(originLocal[2]),
+                    static_cast<uint64_t>(w),
+                    static_cast<uint64_t>(h),
+                    static_cast<uint64_t>(faceIndex),
+                    static_cast<uint64_t>(target.blockId),
+                    static_cast<uint64_t>(target.flags2Bit),
+                    static_cast<uint64_t>(aoTL),
+                    static_cast<uint64_t>(aoTR),
+                    static_cast<uint64_t>(aoBR),
+                    static_cast<uint64_t>(aoBL)
                 );
 
                 if (target.blockId == static_cast<uint32_t>(BlockType::Water)) {

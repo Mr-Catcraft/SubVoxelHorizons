@@ -24,6 +24,7 @@ struct CullPushConstants {
     glm::mat4 viewProj;
     glm::vec4 camPosAndEnableView;
     glm::vec4 screenParams;
+    glm::vec4 camAngVel;
 };
 
 struct HighlightPushConstants {
@@ -47,6 +48,7 @@ public:
     void drawFrame(
         const glm::mat4& viewProj,
         const glm::vec3& camPos,
+        const glm::vec2& camAngularVel,
         const world::World& world,
         gui::DebugMetrics& metrics,
         const glm::vec4& highlightBlock
@@ -78,11 +80,17 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
 
+    VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchainFormat_ = VK_FORMAT_B8G8R8A8_SRGB;
     VkExtent2D swapchainExtent_{1280, 720};
     std::vector<VkImage> swapchainImages_;
     std::vector<VkImageView> swapchainImageViews_;
+
+    VkImage msaaColorImage_ = VK_NULL_HANDLE;
+    VkDeviceMemory msaaColorImageMemory_ = VK_NULL_HANDLE;
+    VkImageView msaaColorImageView_ = VK_NULL_HANDLE;
 
     VkImage depthImage_ = VK_NULL_HANDLE;
     VkDeviceMemory depthImageMemory_ = VK_NULL_HANDLE;
@@ -90,6 +98,7 @@ private:
     VkFormat depthFormat_ = VK_FORMAT_D32_SFLOAT;
 
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
+    VkRenderPass hudRenderPass_ = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout worldDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool worldDescPool_ = VK_NULL_HANDLE;
@@ -122,6 +131,7 @@ private:
     VkPipeline hizBuildPipeline_ = VK_NULL_HANDLE;
 
     std::vector<VkFramebuffer> framebuffers_;
+    std::vector<VkFramebuffer> hudFramebuffers_;
 
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers_;
@@ -163,6 +173,7 @@ private:
 
     void createSwapchain();
     void createImageViews();
+    void createMsaaColorResources();
     void createDepthResources();
     void createRenderPass();
     void createWorldDescriptorsAndPipeline();
@@ -180,6 +191,7 @@ private:
     void collectRetiredBuffers(bool forceAll);
     void destroyAllWorldBuffers();
     void destroyHiZResources();
+    void destroyMsaaResources();
 
     void cleanupSwapchain();
     void recreateSwapchain();
@@ -199,6 +211,7 @@ private:
         uint32_t imageIndex,
         const glm::mat4& viewProj,
         const glm::vec3& camPos,
+        const glm::vec2& camAngularVel,
         const glm::vec4& highlightBlock,
         const std::vector<world::ChunkMeshUpdate>& updates,
         gui::DebugMetrics& metrics
