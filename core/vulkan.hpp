@@ -29,9 +29,11 @@ struct SkyPushConstants {
 
 struct CullPushConstants {
     glm::mat4 viewProj;
+    glm::mat4 prevViewProj;
     glm::vec4 camPosAndEnableView;
     glm::vec4 screenParams;
     glm::vec4 camAngVel;
+    glm::vec4 hizParams;
 };
 
 struct HighlightPushConstants {
@@ -129,16 +131,24 @@ private:
 
     VkImage hizImage_ = VK_NULL_HANDLE;
     VkDeviceMemory hizImageMemory_ = VK_NULL_HANDLE;
-    VkImageView hizView_ = VK_NULL_HANDLE;
+    std::vector<VkImageView> hizMipViews_;
+    VkImageView hizSamplerView_ = VK_NULL_HANDLE;
     VkSampler hizSampler_ = VK_NULL_HANDLE;
     uint32_t hizWidth_ = 0;
     uint32_t hizHeight_ = 0;
+    uint32_t hizMipCount_ = 1;
 
     VkDescriptorSetLayout hizBuildDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool hizBuildDescPool_ = VK_NULL_HANDLE;
     VkDescriptorSet hizBuildDescSet_ = VK_NULL_HANDLE;
     VkPipelineLayout hizBuildPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline hizBuildPipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout hizDownsampleDescLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool hizDownsampleDescPool_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> hizDownsampleDescSets_;
+    VkPipelineLayout hizDownsamplePipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline hizDownsamplePipeline_ = VK_NULL_HANDLE;
 
     std::vector<VkFramebuffer> framebuffers_;
     std::vector<VkFramebuffer> hudFramebuffers_;
@@ -166,6 +176,8 @@ private:
 
     std::vector<RetiredBuffer> retiredBuffers_;
     uint32_t frameCounter_ = 0;
+    glm::mat4 prevViewProj_{1.0f};
+    bool hasPrevViewProj_ = false;
 
     std::unique_ptr<gui::DebugHud> hud_;
 
@@ -191,6 +203,7 @@ private:
     void createSkyPipeline();
     void createHiZResources();
     void createHiZBuildPipeline();
+    void createHiZDownsamplePipeline();
     void createHighlightPipeline();
     void createFramebuffers();
     void createCommandPoolAndBuffers();

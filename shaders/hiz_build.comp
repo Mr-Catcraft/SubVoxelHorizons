@@ -14,16 +14,15 @@ void main() {
     ivec2 srcSize = textureSize(srcDepth);
     int sampleCount = textureSamples(srcDepth);
 
-    float minD = 1.0;
+    float maxD = 0.0;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
             ivec2 p = srcBase + ivec2(x, y);
             if (p.x >= srcSize.x || p.y >= srcSize.y) continue;
             for (int s = 0; s < sampleCount; ++s) {
-                float d = texelFetch(srcDepth, p, s).r;
-                minD = min(minD, d);
+                maxD = max(maxD, texelFetch(srcDepth, p, s).r);
             }
         }
     }
-    imageStore(dstHiZ, dst, vec4(minD));
+    imageStore(dstHiZ, dst, vec4(maxD));
 }

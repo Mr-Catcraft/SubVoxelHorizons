@@ -3,6 +3,7 @@
 layout(push_constant) uniform PushConstants {
     mat4 viewProj;
     vec4 chunkOriginAndSun;
+    vec4 camPos;
     float time;
 } pc;
 

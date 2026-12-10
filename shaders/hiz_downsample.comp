@@ -1,0 +1,25 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, r32f) uniform readonly image2D srcMip;
+layout(binding = 1, r32f) uniform writeonly image2D dstMip;
+
+void main() {
+    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstMip);
+    if (dst.x >= dstSize.x || dst.y >= dstSize.y) return;
+
+    ivec2 srcBase = dst * 2;
+    ivec2 srcSize = imageSize(srcMip);
+
+    float maxD = 0.0;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            ivec2 p = srcBase + ivec2(x, y);
+            if (p.x < srcSize.x && p.y < srcSize.y) {
+                maxD = max(maxD, imageLoad(srcMip, p).r);
+            }
+        }
+    }
+    imageStore(dstMip, dst, vec4(maxD));
+}

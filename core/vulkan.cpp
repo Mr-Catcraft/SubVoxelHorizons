@@ -24,17 +24,27 @@ VulkanRenderer::~VulkanRenderer() {
     cleanupSwapchain();
 
     destroyHiZResources();
+
     if (hizBuildPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, hizBuildPipeline_, nullptr);
     if (hizBuildPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, hizBuildPipelineLayout_, nullptr);
     if (hizBuildDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, hizBuildDescPool_, nullptr);
     if (hizBuildDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, hizBuildDescLayout_, nullptr);
+
+    if (hizDownsamplePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, hizDownsamplePipeline_, nullptr);
+    if (hizDownsamplePipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, hizDownsamplePipelineLayout_, nullptr);
+    if (hizDownsampleDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, hizDownsampleDescPool_, nullptr);
+    if (hizDownsampleDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, hizDownsampleDescLayout_, nullptr);
+
+    if (skyPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, skyPipeline_, nullptr);
+    if (skyPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr);
+
     if (highlightPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, highlightPipeline_, nullptr);
     if (highlightPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
     if (highlightDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
-    if (skyPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, skyPipeline_, nullptr);
-    if (skyPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr);
+
     if (waterPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, waterPipeline_, nullptr);
     if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
+
     if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
     if (computePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, computePipeline_, nullptr);
     if (computePipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, computePipelineLayout_, nullptr);
@@ -44,6 +54,7 @@ VulkanRenderer::~VulkanRenderer() {
     if (worldDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, worldDescPool_, nullptr);
     if (worldDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, worldDescLayout_, nullptr);
     if (renderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, renderPass_, nullptr);
+    if (hudRenderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, hudRenderPass_, nullptr);
     if (device_ != VK_NULL_HANDLE) vkDestroyDevice(device_, nullptr);
     if (surface_ != VK_NULL_HANDLE) vkDestroySurfaceKHR(instance_, surface_, nullptr);
     if (instance_ != VK_NULL_HANDLE) vkDestroyInstance(instance_, nullptr);
@@ -59,14 +70,17 @@ void VulkanRenderer::initVulkan() {
     createMsaaColorResources();
     createDepthResources();
     createRenderPass();
-    hud_ = std::make_unique<gui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, renderPass_, shaderDir_);
+    hud_ = std::make_unique<gui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, hudRenderPass_, shaderDir_);
     hud_->onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
     createWorldDescriptorsAndPipeline();
     createComputeDescriptorsAndPipeline();
-    createSkyPipeline();
     createCommandPoolAndBuffers();
-    createHiZResources();
+
     createHiZBuildPipeline();
+    createHiZDownsamplePipeline();
+    createHiZResources();
+
+    createSkyPipeline();
     createHighlightPipeline();
     ensureQuadSsbo(1024ULL * 1024ULL);
     updateMaterialTable();

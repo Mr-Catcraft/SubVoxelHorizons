@@ -9,23 +9,44 @@ namespace core {
 
 namespace {
 float computeSunShadeFactor() {
-    return 0.85f + (1.15f - 0.85f) * std::clamp(glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f)).y, 0.25f, 1.0f);
+    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f));
+    const float dirLight = std::clamp(sunDir.y, 0.25f, 1.0f);
+    return 0.85f + (1.15f - 0.85f) * dirLight;
 }
 }
 
 void VulkanRenderer::recordHiZBuild(VkCommandBuffer cmd) {
-    VkDescriptorImageInfo srcInfo{hizSampler_, depthImageView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkDescriptorImageInfo dstInfo{VK_NULL_HANDLE, hizView_, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet writes[2]{};
-    writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; writes[0].dstSet = hizBuildDescSet_; writes[0].dstBinding = 0;
-    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; writes[0].descriptorCount = 1; writes[0].pImageInfo = &srcInfo;
-    writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; writes[1].dstSet = hizBuildDescSet_; writes[1].dstBinding = 1;
-    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; writes[1].descriptorCount = 1; writes[1].pImageInfo = &dstInfo;
-    vkUpdateDescriptorSets(device_, 2, writes, 0, nullptr);
+    VkImageMemoryBarrier depthBar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    depthBar.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    depthBar.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    depthBar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    depthBar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    depthBar.image = depthImage_;
+    depthBar.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    depthBar.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    depthBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &depthBar);
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hizBuildPipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hizBuildPipelineLayout_, 0, 1, &hizBuildDescSet_, 0, nullptr);
     vkCmdDispatch(cmd, (hizWidth_ + 7) / 8, (hizHeight_ + 7) / 8, 1);
+
+    if (hizMipCount_ <= 1) return;
+
+    VkMemoryBarrier bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    bar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hizDownsamplePipeline_);
+    for (uint32_t mip = 1; mip < hizMipCount_; ++mip) {
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &bar, 0, nullptr, 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hizDownsamplePipelineLayout_, 0, 1, &hizDownsampleDescSets_[mip - 1], 0, nullptr);
+        const uint32_t mipW = std::max(1u, hizWidth_ >> mip);
+        const uint32_t mipH = std::max(1u, hizHeight_ >> mip);
+        vkCmdDispatch(cmd, (mipW + 7) / 8, (mipH + 7) / 8, 1);
+    }
 }
 
 void VulkanRenderer::recordCommandBuffer(
@@ -79,6 +100,7 @@ void VulkanRenderer::recordCommandBuffer(
     if (totalChunks_ > 0 && computePipeline_ != VK_NULL_HANDLE) {
         CullPushConstants pc{};
         pc.viewProj = viewProj;
+        pc.prevViewProj = hasPrevViewProj_ ? prevViewProj_ : viewProj;
         pc.camPosAndEnableView = glm::vec4(camPos, 1.0f);
         pc.screenParams = glm::vec4(
             static_cast<float>(swapchainExtent_.width),
@@ -86,6 +108,7 @@ void VulkanRenderer::recordCommandBuffer(
             static_cast<float>(hizWidth_),
             static_cast<float>(hizHeight_));
         pc.camAngVel = glm::vec4(camAngularVel.x, camAngularVel.y, 0.0f, 0.0f);
+        pc.hizParams = glm::vec4(static_cast<float>(hizMipCount_), 0.0f, 0.0f, 0.0f);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &computeDescSet_, 0, nullptr);
@@ -153,6 +176,30 @@ void VulkanRenderer::recordCommandBuffer(
 
     vkCmdEndRenderPass(cmd);
 
+    VkImageMemoryBarrier hizToGen{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    hizToGen.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    hizToGen.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    hizToGen.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hizToGen.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hizToGen.image = hizImage_;
+    hizToGen.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, hizMipCount_, 0, 1};
+    hizToGen.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    hizToGen.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &hizToGen);
+
+    recordHiZBuild(cmd);
+
+    VkImageMemoryBarrier hizToRead{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    hizToRead.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    hizToRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    hizToRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hizToRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hizToRead.image = hizImage_;
+    hizToRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, hizMipCount_, 0, 1};
+    hizToRead.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    hizToRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &hizToRead);
+
     VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     hudRp.renderPass = hudRenderPass_;
     hudRp.framebuffer = hudFramebuffers_[imageIndex];
@@ -167,29 +214,8 @@ void VulkanRenderer::recordCommandBuffer(
     if (hud_) hud_->renderInRenderPass(cmd, metrics);
     vkCmdEndRenderPass(cmd);
 
-    VkImageMemoryBarrier hizToGen{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    hizToGen.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    hizToGen.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-    hizToGen.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    hizToGen.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    hizToGen.image = hizImage_;
-    hizToGen.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    hizToGen.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    hizToGen.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &hizToGen);
-
-    recordHiZBuild(cmd);
-
-    VkImageMemoryBarrier hizToRead{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    hizToRead.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-    hizToRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    hizToRead.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    hizToRead.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    hizToRead.image = hizImage_;
-    hizToRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    hizToRead.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    hizToRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &hizToRead);
+    prevViewProj_ = viewProj;
+    hasPrevViewProj_ = true;
 
     vkEndCommandBuffer(cmd);
 }
@@ -213,8 +239,7 @@ void VulkanRenderer::drawFrame(
 
     vkWaitForFences(device_, 1, &inFlightFences_[currentFrame_], VK_TRUE, UINT64_MAX);
     uint32_t imageIndex;
-    VkResult acquireRes = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX,
-        imageAvailableSemaphores_[currentFrame_], VK_NULL_HANDLE, &imageIndex);
+    VkResult acquireRes = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, imageAvailableSemaphores_[currentFrame_], VK_NULL_HANDLE, &imageIndex);
 
     if (acquireRes == VK_ERROR_OUT_OF_DATE_KHR) { recreateSwapchain(); return; }
     if (acquireRes != VK_SUCCESS && acquireRes != VK_SUBOPTIMAL_KHR)

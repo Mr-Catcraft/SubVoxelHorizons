@@ -95,12 +95,23 @@ endif()
 # --- Shaders ---
 find_program(GLSLC glslc HINTS $ENV{VULKAN_SDK}/Bin)
 set(SHADER_FILES
-    shaders/cube.vert shaders/cube.frag
-    shaders/cull.comp shaders/hiz_build.comp
-    shaders/hud_bg.vert shaders/hud_bg.frag
-    shaders/hud_text.vert shaders/hud_text.frag
-    shaders/highlight.vert shaders/highlight.frag
-    shaders/sky.vert shaders/sky.frag)
+    shaders/cube.vert
+    shaders/cube.frag
+
+    shaders/highlight.vert
+    shaders/highlight.frag
+    shaders/sky.vert
+    shaders/sky.frag
+
+    shaders/hud_bg.vert
+    shaders/hud_bg.frag
+    shaders/hud_text.vert
+    shaders/hud_text.frag
+
+    shaders/cull.comp
+    shaders/hiz_build.comp
+    shaders/hiz_downsample.comp
+)
 set(SHADER_OUTPUTS "")
 foreach(SHADER ${SHADER_FILES})
     get_filename_component(SHADER_NAME ${SHADER} NAME)

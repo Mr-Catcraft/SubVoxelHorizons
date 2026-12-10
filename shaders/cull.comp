@@ -4,9 +4,11 @@ layout(local_size_x = 64) in;
 
 layout(push_constant) uniform PushConstants {
     mat4 viewProj;
+    mat4 prevViewProj;
     vec4 camPosAndEnableView;
     vec4 screenParams;
     vec4 camAngVel;
+    vec4 hizParams;
 } pc;
 
 struct ChunkInfo {
@@ -81,49 +83,43 @@ void main() {
         float minZ = 1e20;
         vec2 minUV = vec2(1e20);
         vec2 maxUV = vec2(-1e20);
-        bool anyInFront = false;
+        bool allFront = true;
 
         for (int i = 0; i < 8; ++i) {
-            vec4 clip = pc.viewProj * vec4(corners[i], 1.0);
-            if (clip.w <= 0.0001) continue;
+            vec4 clip = pc.prevViewProj * vec4(corners[i], 1.0);
+            if (clip.w <= 0.0001) {
+                allFront = false;
+                break;
+            }
             vec3 ndc = clip.xyz / clip.w;
             vec2 uv = ndc.xy * 0.5 + 0.5;
             minZ = min(minZ, ndc.z);
             minUV = min(minUV, uv);
             maxUV = max(maxUV, uv);
-            anyInFront = true;
         }
 
-        if (anyInFront) {
-            float angSpeed = length(pc.camAngVel.xy);
-            vec2 aabbSize = maxUV - minUV;
-            float margin = angSpeed * 0.05;
-            margin += dot(aabbSize, vec2(0.05));
-            margin = clamp(margin, 0.005, 0.15);
+        if (allFront) {
+            minUV = max(minUV, vec2(0.0));
+            maxUV = min(maxUV, vec2(1.0));
 
-            minUV -= vec2(margin);
-            maxUV += vec2(margin);
+            if (maxUV.x > minUV.x && maxUV.y > minUV.y) {
+                vec2 rectPx = (maxUV - minUV) * pc.screenParams.xy;
+                float maxPx = max(rectPx.x, rectPx.y);
+                float mip = max(0.0, ceil(log2(max(maxPx, 1.0) / 8.0)));
+                mip = min(mip, max(pc.hizParams.x - 1.0, 0.0));
 
-            const float bias = 0.0005;
-            minZ -= bias;
+                float hizMax = 0.0;
+                for (int y = 0; y < 5; ++y) {
+                    for (int x = 0; x < 5; ++x) {
+                        vec2 uv = mix(minUV, maxUV, vec2(float(x) * 0.25, float(y) * 0.25));
+                        hizMax = max(hizMax, textureLod(hizTex, uv, mip).r);
+                    }
+                }
 
-            vec2 uvs[4] = vec2[](
-                clamp(minUV, 0.0, 1.0),
-                clamp(vec2(maxUV.x, minUV.y), 0.0, 1.0),
-                clamp(maxUV, 0.0, 1.0),
-                clamp(vec2(minUV.x, maxUV.y), 0.0, 1.0)
-            );
-
-            float hizMax = 0.0;
-            for (int i = 0; i < 4; ++i) {
-                hizMax = max(hizMax, texture(hizTex, uvs[i]).r);
-            }
-
-            float occlusionBias = 0.005 + angSpeed * 0.02;
-            occlusionBias = min(occlusionBias, 0.15);
-
-            if (hizMax > 0.0 && hizMax + occlusionBias < minZ) {
-                visible = false;
+                const float occlusionBias = 0.0005;
+                if (hizMax + occlusionBias < minZ) {
+                    visible = false;
+                }
             }
         }
     }

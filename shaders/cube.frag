@@ -43,7 +43,7 @@ void main() {
         finalColor = vec4(base * shade, 1.0);
     }
 
-    float dist = length(vWorldPos - pc.camPos.xyz);
+    vec3 toCam = vWorldPos - pc.camPos.xyz;
     vec3 fogColor = vec3(0.65, 0.80, 0.95);
     float fogDensity = 0.003;
 
@@ -52,7 +52,7 @@ void main() {
         fogDensity = 0.05;
     }
 
-    float fogFactor = exp(-pow(dist * fogDensity, 2.0));
+    float fogFactor = exp(-dot(toCam, toCam) * fogDensity * fogDensity);
     fogFactor = clamp(fogFactor, 0.0, 1.0);
 
     finalColor.rgb = mix(fogColor, finalColor.rgb, fogFactor);
