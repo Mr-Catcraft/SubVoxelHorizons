@@ -41,6 +41,14 @@ struct HighlightPushConstants {
     glm::vec4 blockMin;
 };
 
+struct PostPushConstants {
+    glm::vec4 params;
+};
+
+struct BloomPushConstants {
+    glm::vec4 params;
+};
+
 struct MaterialTableUbo {
     glm::vec4 colors[64];
 };
@@ -107,7 +115,35 @@ private:
     VkFormat depthFormat_ = VK_FORMAT_D32_SFLOAT;
 
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
+    VkRenderPass postRenderPass_ = VK_NULL_HANDLE;
     VkRenderPass hudRenderPass_ = VK_NULL_HANDLE;
+
+    std::vector<VkImage> hdrResolveImages_;
+    std::vector<VkDeviceMemory> hdrResolveMemories_;
+    std::vector<VkImageView> hdrResolveViews_;
+    VkSampler hdrSampler_ = VK_NULL_HANDLE;
+
+    std::vector<std::vector<VkImage>> bloomImages_;
+    std::vector<std::vector<VkDeviceMemory>> bloomMemories_;
+    std::vector<std::vector<VkImageView>> bloomViews_;
+    VkSampler bloomSampler_ = VK_NULL_HANDLE;
+    VkExtent2D bloomExtent_{};
+    uint32_t bloomMipCount_ = 0;
+
+    VkDescriptorSetLayout postDescLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool postDescPool_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> postDescSets_;
+    VkPipelineLayout postPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline postPipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout bloomDescLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool bloomDescPool_ = VK_NULL_HANDLE;
+    std::vector<std::vector<VkDescriptorSet>> bloomDownDescSets_;
+    std::vector<std::vector<VkDescriptorSet>> bloomUpDescSets_;
+    VkPipelineLayout bloomDownPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout bloomUpPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline bloomDownPipeline_ = VK_NULL_HANDLE;
+    VkPipeline bloomUpPipeline_ = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout worldDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool worldDescPool_ = VK_NULL_HANDLE;
@@ -151,6 +187,7 @@ private:
     VkPipeline hizDownsamplePipeline_ = VK_NULL_HANDLE;
 
     std::vector<VkFramebuffer> framebuffers_;
+    std::vector<VkFramebuffer> postFramebuffers_;
     std::vector<VkFramebuffer> hudFramebuffers_;
 
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
@@ -241,6 +278,11 @@ private:
     void createHiZBuildPipeline();
     void createHiZDownsamplePipeline();
     void createHighlightPipeline();
+    void createPostPipeline();
+    void createBloomPipelines();
+    void createBloomResources();
+    void destroyBloomResources();
+    void updatePostDescriptors();
     void createFramebuffers();
     void createCommandPoolAndBuffers();
     void createSyncObjects();
@@ -268,6 +310,8 @@ private:
     void createDeviceLocalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) const;
     void copyBuffer(VkBuffer src, VkBuffer dst, VkDeviceSize bytes);
     void recordHiZBuild(VkCommandBuffer cmd);
+    void recordBloom(VkCommandBuffer cmd);
+    void recordPost(VkCommandBuffer cmd, uint32_t imageIndex);
     void recordCommandBuffer(
         VkCommandBuffer cmd,
         uint32_t imageIndex,

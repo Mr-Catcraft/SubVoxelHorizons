@@ -42,6 +42,21 @@ VulkanRenderer::~VulkanRenderer() {
     if (highlightPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
     if (highlightDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
 
+    if (postPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, postPipeline_, nullptr);
+    if (postPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, postPipelineLayout_, nullptr);
+    if (postDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, postDescPool_, nullptr);
+    if (postDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, postDescLayout_, nullptr);
+
+    if (bloomDownPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, bloomDownPipeline_, nullptr);
+    if (bloomUpPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, bloomUpPipeline_, nullptr);
+    if (bloomDownPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, bloomDownPipelineLayout_, nullptr);
+    if (bloomUpPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, bloomUpPipelineLayout_, nullptr);
+    if (bloomDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, bloomDescPool_, nullptr);
+    if (bloomDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, bloomDescLayout_, nullptr);
+
+    if (hdrSampler_ != VK_NULL_HANDLE) vkDestroySampler(device_, hdrSampler_, nullptr);
+    if (bloomSampler_ != VK_NULL_HANDLE) vkDestroySampler(device_, bloomSampler_, nullptr);
+
     if (waterPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, waterPipeline_, nullptr);
     if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
 
@@ -54,6 +69,7 @@ VulkanRenderer::~VulkanRenderer() {
     if (worldDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, worldDescPool_, nullptr);
     if (worldDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, worldDescLayout_, nullptr);
     if (renderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, renderPass_, nullptr);
+    if (postRenderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, postRenderPass_, nullptr);
     if (hudRenderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, hudRenderPass_, nullptr);
     if (device_ != VK_NULL_HANDLE) vkDestroyDevice(device_, nullptr);
     if (surface_ != VK_NULL_HANDLE) vkDestroySurfaceKHR(instance_, surface_, nullptr);
@@ -82,6 +98,9 @@ void VulkanRenderer::initVulkan() {
 
     createSkyPipeline();
     createHighlightPipeline();
+    createPostPipeline();
+    createBloomPipelines();
+    createBloomResources();
     ensureQuadArena(1u << 22);
     updateMaterialTable();
     createFramebuffers();

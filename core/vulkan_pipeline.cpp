@@ -351,4 +351,112 @@ void VulkanRenderer::createHighlightPipeline() {
     vkDestroyShaderModule(device_, frag, nullptr);
 }
 
+void VulkanRenderer::createPostPipeline() {
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    bindings[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+
+    VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    lci.bindingCount = 2; lci.pBindings = bindings.data();
+    vkCreateDescriptorSetLayout(device_, &lci, nullptr, &postDescLayout_);
+
+    VkDescriptorPoolSize ps[1] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * MAX_FRAMES_IN_FLIGHT}};
+    VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pci.maxSets = MAX_FRAMES_IN_FLIGHT; pci.poolSizeCount = 1; pci.pPoolSizes = ps;
+    vkCreateDescriptorPool(device_, &pci, nullptr, &postDescPool_);
+
+    std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, postDescLayout_);
+    postDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = postDescPool_;
+    ai.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+    ai.pSetLayouts = layouts.data();
+    vkAllocateDescriptorSets(device_, &ai, postDescSets_.data());
+
+    VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PostPushConstants)};
+    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1; plci.pSetLayouts = &postDescLayout_;
+    plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &push;
+    vkCreatePipelineLayout(device_, &plci, nullptr, &postPipelineLayout_);
+
+    auto vert = createShaderModule(readBinaryFile(shaderDir_ + "/post.vert.spv"));
+    auto frag = createShaderModule(readBinaryFile(shaderDir_ + "/post.frag.spv"));
+
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vert, "main", nullptr};
+    stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, frag, "main", nullptr};
+
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+    VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rast.polygonMode = VK_POLYGON_MODE_FILL; rast.lineWidth = 1.0f;
+    rast.cullMode = VK_CULL_MODE_NONE; rast.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    dss.depthTestEnable = VK_FALSE; dss.depthWriteEnable = VK_FALSE;
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = 0xF; cba.blendEnable = VK_FALSE;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1; cb.pAttachments = &cba;
+    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    ds.dynamicStateCount = 2; ds.pDynamicStates = dyn;
+
+    VkGraphicsPipelineCreateInfo pci2{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    pci2.stageCount = 2; pci2.pStages = stages;
+    pci2.pVertexInputState = &vin; pci2.pInputAssemblyState = &ia;
+    pci2.pViewportState = &vp; pci2.pRasterizationState = &rast;
+    pci2.pMultisampleState = &ms; pci2.pDepthStencilState = &dss;
+    pci2.pColorBlendState = &cb; pci2.pDynamicState = &ds;
+    pci2.layout = postPipelineLayout_; pci2.renderPass = postRenderPass_;
+    vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pci2, nullptr, &postPipeline_);
+
+    vkDestroyShaderModule(device_, vert, nullptr);
+    vkDestroyShaderModule(device_, frag, nullptr);
+}
+
+void VulkanRenderer::createBloomPipelines() {
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    bindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+
+    VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    lci.bindingCount = 2; lci.pBindings = bindings.data();
+    vkCreateDescriptorSetLayout(device_, &lci, nullptr, &bloomDescLayout_);
+
+    VkDescriptorPoolSize ps[2] = {
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64},
+        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128}
+    };
+    VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pci.maxSets = 64; pci.poolSizeCount = 2; pci.pPoolSizes = ps;
+    vkCreateDescriptorPool(device_, &pci, nullptr, &bloomDescPool_);
+
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BloomPushConstants)};
+
+    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1; plci.pSetLayouts = &bloomDescLayout_;
+    plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &push;
+    vkCreatePipelineLayout(device_, &plci, nullptr, &bloomDownPipelineLayout_);
+    vkCreatePipelineLayout(device_, &plci, nullptr, &bloomUpPipelineLayout_);
+
+    auto downModule = createShaderModule(readBinaryFile(shaderDir_ + "/bloom_downsample.comp.spv"));
+    auto upModule = createShaderModule(readBinaryFile(shaderDir_ + "/bloom_upsample.comp.spv"));
+
+    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, downModule, "main", nullptr};
+    cpci.layout = bloomDownPipelineLayout_;
+    vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &cpci, nullptr, &bloomDownPipeline_);
+
+    cpci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, upModule, "main", nullptr};
+    cpci.layout = bloomUpPipelineLayout_;
+    vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &cpci, nullptr, &bloomUpPipeline_);
+
+    vkDestroyShaderModule(device_, downModule, nullptr);
+    vkDestroyShaderModule(device_, upModule, nullptr);
+}
+
 }

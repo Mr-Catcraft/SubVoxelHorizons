@@ -111,6 +111,11 @@ set(SHADER_FILES
     shaders/cull.comp
     shaders/hiz_build.comp
     shaders/hiz_downsample.comp
+
+    shaders/post.vert
+    shaders/post.frag
+    shaders/bloom_downsample.comp
+    shaders/bloom_upsample.comp
 )
 set(SHADER_OUTPUTS "")
 foreach(SHADER ${SHADER_FILES})

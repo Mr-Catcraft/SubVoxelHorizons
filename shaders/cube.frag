@@ -43,8 +43,12 @@ void main() {
         finalColor = vec4(base * shade, 1.0);
     }
 
+    if ((vFlags & 1u) != 0u) {
+        finalColor.rgb *= 2.2;
+    }
+
     vec3 toCam = vWorldPos - pc.camPos.xyz;
-    vec3 fogColor = vec3(0.65, 0.80, 0.95);
+    vec3 fogColor = vec3(0.48, 0.66, 0.88);
     float fogDensity = 0.003;
 
     if (pc.camPos.y < 64.0) {

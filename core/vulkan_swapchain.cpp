@@ -83,34 +83,81 @@ void VulkanRenderer::createImageViews() {
 }
 
 void VulkanRenderer::createMsaaColorResources() {
-    if (msaaSamples_ == VK_SAMPLE_COUNT_1_BIT) return;
+    const VkFormat hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
-    VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    imgInfo.imageType = VK_IMAGE_TYPE_2D;
-    imgInfo.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
-    imgInfo.mipLevels = 1;
-    imgInfo.arrayLayers = 1;
-    imgInfo.format = swapchainFormat_;
-    imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    imgInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    imgInfo.samples = msaaSamples_;
-    imgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    vkCreateImage(device_, &imgInfo, nullptr, &msaaColorImage_);
+    if (msaaSamples_ != VK_SAMPLE_COUNT_1_BIT) {
+        VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        imgInfo.imageType = VK_IMAGE_TYPE_2D;
+        imgInfo.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
+        imgInfo.mipLevels = 1;
+        imgInfo.arrayLayers = 1;
+        imgInfo.format = hdrFormat;
+        imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        imgInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        imgInfo.samples = msaaSamples_;
+        imgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        vkCreateImage(device_, &imgInfo, nullptr, &msaaColorImage_);
 
-    VkMemoryRequirements memReq; vkGetImageMemoryRequirements(device_, msaaColorImage_, &memReq);
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = memReq.size;
-    ai.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    vkAllocateMemory(device_, &ai, nullptr, &msaaColorImageMemory_);
-    vkBindImageMemory(device_, msaaColorImage_, msaaColorImageMemory_, 0);
+        VkMemoryRequirements memReq; vkGetImageMemoryRequirements(device_, msaaColorImage_, &memReq);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = memReq.size;
+        ai.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        vkAllocateMemory(device_, &ai, nullptr, &msaaColorImageMemory_);
+        vkBindImageMemory(device_, msaaColorImage_, msaaColorImageMemory_, 0);
 
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = msaaColorImage_;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = swapchainFormat_;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCreateImageView(device_, &vi, nullptr, &msaaColorImageView_);
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = msaaColorImage_;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = hdrFormat;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCreateImageView(device_, &vi, nullptr, &msaaColorImageView_);
+    }
+
+    hdrResolveImages_.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    hdrResolveMemories_.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    hdrResolveViews_.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        imgInfo.imageType = VK_IMAGE_TYPE_2D;
+        imgInfo.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
+        imgInfo.mipLevels = 1;
+        imgInfo.arrayLayers = 1;
+        imgInfo.format = hdrFormat;
+        imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        imgInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        vkCreateImage(device_, &imgInfo, nullptr, &hdrResolveImages_[f]);
+
+        VkMemoryRequirements memReq; vkGetImageMemoryRequirements(device_, hdrResolveImages_[f], &memReq);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = memReq.size;
+        ai.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        vkAllocateMemory(device_, &ai, nullptr, &hdrResolveMemories_[f]);
+        vkBindImageMemory(device_, hdrResolveImages_[f], hdrResolveMemories_[f], 0);
+
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = hdrResolveImages_[f];
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = hdrFormat;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCreateImageView(device_, &vi, nullptr, &hdrResolveViews_[f]);
+    }
+
+    if (hdrSampler_ == VK_NULL_HANDLE) {
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = VK_FILTER_LINEAR;
+        si.minFilter = VK_FILTER_LINEAR;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        si.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.maxLod = 0.0f;
+        vkCreateSampler(device_, &si, nullptr, &hdrSampler_);
+    }
 }
 
 void VulkanRenderer::createDepthResources() {
@@ -144,15 +191,18 @@ void VulkanRenderer::createDepthResources() {
 
 void VulkanRenderer::createRenderPass() {
     {
+        const VkFormat hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+        const bool useMsaa = msaaSamples_ != VK_SAMPLE_COUNT_1_BIT;
+
         VkAttachmentDescription colorAttachment{};
-        colorAttachment.format = swapchainFormat_;
+        colorAttachment.format = hdrFormat;
         colorAttachment.samples = msaaSamples_;
         colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        colorAttachment.storeOp = useMsaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
         colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        colorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colorAttachment.finalLayout = useMsaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         VkAttachmentDescription depthAttachment{};
         depthAttachment.format = depthFormat_;
@@ -165,14 +215,14 @@ void VulkanRenderer::createRenderPass() {
         depthAttachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         VkAttachmentDescription resolveAttachment{};
-        resolveAttachment.format = swapchainFormat_;
+        resolveAttachment.format = hdrFormat;
         resolveAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
         resolveAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         resolveAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         resolveAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         resolveAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         resolveAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        resolveAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        resolveAttachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
         VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
@@ -182,7 +232,7 @@ void VulkanRenderer::createRenderPass() {
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &colorRef;
-        subpass.pResolveAttachments = &resolveRef;
+        subpass.pResolveAttachments = useMsaa ? &resolveRef : nullptr;
         subpass.pDepthStencilAttachment = &depthRef;
 
         VkSubpassDependency dependency{};
@@ -196,13 +246,49 @@ void VulkanRenderer::createRenderPass() {
         std::array<VkAttachmentDescription, 3> attachments = {colorAttachment, depthAttachment, resolveAttachment};
 
         VkRenderPassCreateInfo rpInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rpInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
+        rpInfo.attachmentCount = useMsaa ? 3u : 2u;
         rpInfo.pAttachments = attachments.data();
         rpInfo.subpassCount = 1;
         rpInfo.pSubpasses = &subpass;
         rpInfo.dependencyCount = 1;
         rpInfo.pDependencies = &dependency;
         vkCreateRenderPass(device_, &rpInfo, nullptr, &renderPass_);
+    }
+
+    {
+        VkAttachmentDescription colorAttachment{};
+        colorAttachment.format = swapchainFormat_;
+        colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        colorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = 1;
+        subpass.pColorAttachments = &colorRef;
+
+        VkSubpassDependency dependency{};
+        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependency.dstSubpass = 0;
+        dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+        VkRenderPassCreateInfo rpInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        rpInfo.attachmentCount = 1;
+        rpInfo.pAttachments = &colorAttachment;
+        rpInfo.subpassCount = 1;
+        rpInfo.pSubpasses = &subpass;
+        rpInfo.dependencyCount = 1;
+        rpInfo.pDependencies = &dependency;
+        vkCreateRenderPass(device_, &rpInfo, nullptr, &postRenderPass_);
     }
 
     {
@@ -243,29 +329,39 @@ void VulkanRenderer::createRenderPass() {
 }
 
 void VulkanRenderer::createFramebuffers() {
-    framebuffers_.resize(swapchainImageViews_.size());
-    for (size_t i = 0; i < swapchainImageViews_.size(); ++i) {
-        std::array<VkImageView, 3> attachments = {msaaColorImageView_, depthImageView_, swapchainImageViews_[i]};
+    const bool useMsaa = msaaSamples_ != VK_SAMPLE_COUNT_1_BIT;
+    framebuffers_.resize(MAX_FRAMES_IN_FLIGHT);
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        std::array<VkImageView, 3> attachments{};
+        uint32_t attachmentCount = 0;
+        attachments[attachmentCount++] = useMsaa ? msaaColorImageView_ : hdrResolveViews_[f];
+        attachments[attachmentCount++] = depthImageView_;
+        if (useMsaa) attachments[attachmentCount++] = hdrResolveViews_[f];
+
         VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fb.renderPass = renderPass_;
-        fb.attachmentCount = static_cast<uint32_t>(attachments.size());
+        fb.attachmentCount = attachmentCount;
         fb.pAttachments = attachments.data();
         fb.width = swapchainExtent_.width;
         fb.height = swapchainExtent_.height;
         fb.layers = 1;
-        vkCreateFramebuffer(device_, &fb, nullptr, &framebuffers_[i]);
+        vkCreateFramebuffer(device_, &fb, nullptr, &framebuffers_[f]);
     }
 
+    postFramebuffers_.resize(swapchainImageViews_.size());
     hudFramebuffers_.resize(swapchainImageViews_.size());
     for (size_t i = 0; i < swapchainImageViews_.size(); ++i) {
         std::array<VkImageView, 1> attachments = {swapchainImageViews_[i]};
         VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-        fb.renderPass = hudRenderPass_;
+        fb.renderPass = postRenderPass_;
         fb.attachmentCount = 1;
         fb.pAttachments = attachments.data();
         fb.width = swapchainExtent_.width;
         fb.height = swapchainExtent_.height;
         fb.layers = 1;
+        vkCreateFramebuffer(device_, &fb, nullptr, &postFramebuffers_[i]);
+
+        fb.renderPass = hudRenderPass_;
         vkCreateFramebuffer(device_, &fb, nullptr, &hudFramebuffers_[i]);
     }
 }
@@ -273,9 +369,12 @@ void VulkanRenderer::createFramebuffers() {
 void VulkanRenderer::cleanupSwapchain() {
     for (auto fb : framebuffers_) if (fb) vkDestroyFramebuffer(device_, fb, nullptr);
     framebuffers_.clear();
+    for (auto fb : postFramebuffers_) if (fb) vkDestroyFramebuffer(device_, fb, nullptr);
+    postFramebuffers_.clear();
     for (auto fb : hudFramebuffers_) if (fb) vkDestroyFramebuffer(device_, fb, nullptr);
     hudFramebuffers_.clear();
     destroyMsaaResources();
+    destroyBloomResources();
     if (depthImageView_) { vkDestroyImageView(device_, depthImageView_, nullptr); depthImageView_ = VK_NULL_HANDLE; }
     if (depthImage_) { vkDestroyImage(device_, depthImage_, nullptr); depthImage_ = VK_NULL_HANDLE; }
     if (depthImageMemory_) { vkFreeMemory(device_, depthImageMemory_, nullptr); depthImageMemory_ = VK_NULL_HANDLE; }
@@ -288,6 +387,15 @@ void VulkanRenderer::destroyMsaaResources() {
     if (msaaColorImageView_) { vkDestroyImageView(device_, msaaColorImageView_, nullptr); msaaColorImageView_ = VK_NULL_HANDLE; }
     if (msaaColorImage_) { vkDestroyImage(device_, msaaColorImage_, nullptr); msaaColorImage_ = VK_NULL_HANDLE; }
     if (msaaColorImageMemory_) { vkFreeMemory(device_, msaaColorImageMemory_, nullptr); msaaColorImageMemory_ = VK_NULL_HANDLE; }
+
+    for (size_t f = 0; f < hdrResolveViews_.size(); ++f) {
+        if (hdrResolveViews_[f]) vkDestroyImageView(device_, hdrResolveViews_[f], nullptr);
+        if (hdrResolveImages_[f]) vkDestroyImage(device_, hdrResolveImages_[f], nullptr);
+        if (hdrResolveMemories_[f]) vkFreeMemory(device_, hdrResolveMemories_[f], nullptr);
+    }
+    hdrResolveViews_.clear();
+    hdrResolveImages_.clear();
+    hdrResolveMemories_.clear();
 }
 
 void VulkanRenderer::recreateSwapchain() {
@@ -303,6 +411,7 @@ void VulkanRenderer::recreateSwapchain() {
     createDepthResources();
     destroyHiZResources();
     createHiZResources();
+    createBloomResources();
     createFramebuffers();
 }
 

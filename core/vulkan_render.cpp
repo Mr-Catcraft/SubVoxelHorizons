@@ -15,6 +15,71 @@ float computeSunShadeFactor() {
 }
 }
 
+void VulkanRenderer::recordBloom(VkCommandBuffer cmd) {
+    if (bloomMipCount_ == 0) return;
+    const int f = static_cast<int>(currentFrame_);
+
+    VkMemoryBarrier bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    bar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomDownPipeline_);
+    for (uint32_t mip = 0; mip < bloomMipCount_; ++mip) {
+        if (mip > 0) {
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &bar, 0, nullptr, 0, nullptr);
+        }
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomDownPipelineLayout_, 0, 1, &bloomDownDescSets_[f][mip], 0, nullptr);
+        BloomPushConstants pc{};
+        pc.params = glm::vec4(1.0f, mip == 0 ? 1.0f : 0.0f, 0.0f, 0.0f);
+        vkCmdPushConstants(cmd, bloomDownPipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        const uint32_t w = std::max(1u, bloomExtent_.width >> mip);
+        const uint32_t h = std::max(1u, bloomExtent_.height >> mip);
+        vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+    }
+
+    if (bloomMipCount_ > 1) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomUpPipeline_);
+        for (uint32_t i = bloomMipCount_ - 1; i >= 1; --i) {
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &bar, 0, nullptr, 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bloomUpPipelineLayout_, 0, 1, &bloomUpDescSets_[f][i - 1], 0, nullptr);
+            BloomPushConstants pc{};
+            vkCmdPushConstants(cmd, bloomUpPipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            const uint32_t w = std::max(1u, bloomExtent_.width >> (i - 1));
+            const uint32_t h = std::max(1u, bloomExtent_.height >> (i - 1));
+            vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+        }
+    }
+
+    VkMemoryBarrier toPost{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    toPost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    toPost.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &toPost, 0, nullptr, 0, nullptr);
+}
+
+void VulkanRenderer::recordPost(VkCommandBuffer cmd, uint32_t imageIndex) {
+    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    rp.renderPass = postRenderPass_;
+    rp.framebuffer = postFramebuffers_[imageIndex];
+    rp.renderArea = {{0, 0}, swapchainExtent_};
+    rp.clearValueCount = 0;
+    rp.pClearValues = nullptr;
+    vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
+
+    VkViewport vp{0, 0, static_cast<float>(swapchainExtent_.width), static_cast<float>(swapchainExtent_.height), 0, 1};
+    VkRect2D sc{{0, 0}, swapchainExtent_};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &sc);
+
+    PostPushConstants pc{};
+    pc.params = glm::vec4(1.0f, 0.12f, 0.20f, 1.05f);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, postPipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, postPipelineLayout_, 0, 1, &postDescSets_[currentFrame_], 0, nullptr);
+    vkCmdPushConstants(cmd, postPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+
+    vkCmdEndRenderPass(cmd);
+}
+
 void VulkanRenderer::recordHiZBuild(VkCommandBuffer cmd) {
     VkImageMemoryBarrier depthBar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     depthBar.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -114,7 +179,7 @@ void VulkanRenderer::recordCommandBuffer(
 
     VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rpBegin.renderPass = renderPass_;
-    rpBegin.framebuffer = framebuffers_[imageIndex];
+    rpBegin.framebuffer = framebuffers_[currentFrame_];
     rpBegin.renderArea = {{0, 0}, swapchainExtent_};
     rpBegin.clearValueCount = 2;
     rpBegin.pClearValues = clearValues.data();
@@ -175,6 +240,19 @@ void VulkanRenderer::recordCommandBuffer(
 
     vkCmdEndRenderPass(cmd);
 
+    VkImageMemoryBarrier hdrBar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    hdrBar.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    hdrBar.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    hdrBar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hdrBar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hdrBar.image = hdrResolveImages_[currentFrame_];
+    hdrBar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    hdrBar.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    hdrBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        0, 0, nullptr, 0, nullptr, 1, &hdrBar);
+
     VkImageMemoryBarrier hizToGen{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     hizToGen.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     hizToGen.newLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -198,6 +276,9 @@ void VulkanRenderer::recordCommandBuffer(
     hizToRead.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
     hizToRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &hizToRead);
+
+    recordBloom(cmd);
+    recordPost(cmd, imageIndex);
 
     VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     hudRp.renderPass = hudRenderPass_;

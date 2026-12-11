@@ -13,16 +13,16 @@ void main() {
     vec4 world = pc.invViewProj * vec4(vNdc, 1.0, 1.0);
     vec3 dir = normalize(world.xyz / world.w - pc.camPos.xyz);
 
-    vec3 zenithColor  = vec3(0.15, 0.40, 0.75);
-    vec3 horizonColor = vec3(0.65, 0.80, 0.95);
+    vec3 zenithColor  = vec3(0.08, 0.24, 0.58);
+    vec3 horizonColor = vec3(0.48, 0.66, 0.88);
 
     float horizonBlend = smoothstep(-0.1, 0.3, dir.y);
     vec3 skyColor = mix(horizonColor, zenithColor, horizonBlend);
 
     float sunAmt = max(dot(dir, normalize(pc.sunDir.xyz)), 0.0);
     vec3 sunColor = vec3(1.0, 0.9, 0.7);
-    skyColor += sunColor * pow(sunAmt, 64.0) * 0.8;
-    skyColor += sunColor * pow(sunAmt, 4.0) * 0.1;
+    skyColor += sunColor * pow(sunAmt, 64.0) * 0.55;
+    skyColor += sunColor * pow(sunAmt, 4.0) * 0.06;
 
     outColor = vec4(skyColor, 1.0);
 }

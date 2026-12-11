@@ -1,0 +1,47 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D srcTex;
+layout(binding = 1, rgba16f) uniform writeonly image2D dstTex;
+
+layout(push_constant) uniform PushConstants {
+    vec4 params;
+} pc;
+
+void main() {
+    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstTex);
+    if (dst.x >= dstSize.x || dst.y >= dstSize.y) return;
+
+    vec2 uv = (vec2(dst) + vec2(0.5)) / vec2(dstSize);
+    vec2 t = 1.0 / vec2(textureSize(srcTex, 0));
+
+    vec3 a = texture(srcTex, uv + vec2(-2.0,  2.0) * t).rgb;
+    vec3 b = texture(srcTex, uv + vec2( 0.0,  2.0) * t).rgb;
+    vec3 c = texture(srcTex, uv + vec2( 2.0,  2.0) * t).rgb;
+    vec3 d = texture(srcTex, uv + vec2(-2.0,  0.0) * t).rgb;
+    vec3 e = texture(srcTex, uv).rgb;
+    vec3 f = texture(srcTex, uv + vec2( 2.0,  0.0) * t).rgb;
+    vec3 g = texture(srcTex, uv + vec2(-2.0, -2.0) * t).rgb;
+    vec3 h = texture(srcTex, uv + vec2( 0.0, -2.0) * t).rgb;
+    vec3 i = texture(srcTex, uv + vec2( 2.0, -2.0) * t).rgb;
+    vec3 j = texture(srcTex, uv + vec2(-1.0,  1.0) * t).rgb;
+    vec3 k = texture(srcTex, uv + vec2( 1.0,  1.0) * t).rgb;
+    vec3 l = texture(srcTex, uv + vec2(-1.0, -1.0) * t).rgb;
+    vec3 m = texture(srcTex, uv + vec2( 1.0, -1.0) * t).rgb;
+
+    vec3 color = e * 0.125;
+    color += (a + c + g + i) * 0.03125;
+    color += (b + d + f + h) * 0.0625;
+    color += (j + k + l + m) * 0.125;
+
+    if (pc.params.y > 0.5) {
+        float threshold = pc.params.x;
+        float brightness = max(color.r, max(color.g, color.b));
+        float contribution = max(brightness - threshold, 0.0) / max(brightness, 0.0001);
+        color *= contribution;
+    }
+
+    imageStore(dstTex, dst, vec4(color, 1.0));
+}

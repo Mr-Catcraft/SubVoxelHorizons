@@ -522,6 +522,230 @@ void VulkanRenderer::createSyncObjects() {
     }
 }
 
+void VulkanRenderer::createBloomResources() {
+    const VkFormat hdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    bloomExtent_ = {
+        std::max(1u, swapchainExtent_.width / 2),
+        std::max(1u, swapchainExtent_.height / 2)
+    };
+
+    bloomMipCount_ = 1;
+    {
+        uint32_t w = bloomExtent_.width;
+        uint32_t h = bloomExtent_.height;
+        while ((w > 1 || h > 1) && bloomMipCount_ < 5) {
+            w = std::max(1u, w / 2);
+            h = std::max(1u, h / 2);
+            ++bloomMipCount_;
+        }
+    }
+
+    bloomImages_.assign(MAX_FRAMES_IN_FLIGHT, {});
+    bloomMemories_.assign(MAX_FRAMES_IN_FLIGHT, {});
+    bloomViews_.assign(MAX_FRAMES_IN_FLIGHT, {});
+
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        bloomImages_[f].resize(bloomMipCount_, VK_NULL_HANDLE);
+        bloomMemories_[f].resize(bloomMipCount_, VK_NULL_HANDLE);
+        bloomViews_[f].resize(bloomMipCount_, VK_NULL_HANDLE);
+
+        for (uint32_t mip = 0; mip < bloomMipCount_; ++mip) {
+            VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            imgInfo.imageType = VK_IMAGE_TYPE_2D;
+            imgInfo.extent = {std::max(1u, bloomExtent_.width >> mip), std::max(1u, bloomExtent_.height >> mip), 1};
+            imgInfo.mipLevels = 1;
+            imgInfo.arrayLayers = 1;
+            imgInfo.format = hdrFormat;
+            imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+            imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            imgInfo.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+            imgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            vkCreateImage(device_, &imgInfo, nullptr, &bloomImages_[f][mip]);
+
+            VkMemoryRequirements memReq; vkGetImageMemoryRequirements(device_, bloomImages_[f][mip], &memReq);
+            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            ai.allocationSize = memReq.size;
+            ai.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            vkAllocateMemory(device_, &ai, nullptr, &bloomMemories_[f][mip]);
+            vkBindImageMemory(device_, bloomImages_[f][mip], bloomMemories_[f][mip], 0);
+
+            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vi.image = bloomImages_[f][mip];
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = hdrFormat;
+            vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCreateImageView(device_, &vi, nullptr, &bloomViews_[f][mip]);
+        }
+    }
+
+    {
+        VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        cbai.commandPool = commandPool_;
+        cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cbai.commandBufferCount = 1;
+        VkCommandBuffer cmd;
+        vkAllocateCommandBuffers(device_, &cbai, &cmd);
+
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &bi);
+        for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+            for (uint32_t mip = 0; mip < bloomMipCount_; ++mip) {
+                VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = bloomImages_[f][mip];
+                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, 1, &b);
+            }
+        }
+        vkEndCommandBuffer(cmd);
+
+        VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkFence fence;
+        vkCreateFence(device_, &fci, nullptr, &fence);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        vkQueueSubmit(graphicsQueue_, 1, &submit, fence);
+        vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);
+        vkDestroyFence(device_, fence, nullptr);
+        vkFreeCommandBuffers(device_, commandPool_, 1, &cmd);
+    }
+
+    if (bloomSampler_ == VK_NULL_HANDLE) {
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = VK_FILTER_LINEAR;
+        si.minFilter = VK_FILTER_LINEAR;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        si.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.maxLod = 0.0f;
+        vkCreateSampler(device_, &si, nullptr, &bloomSampler_);
+    }
+
+    vkResetDescriptorPool(device_, bloomDescPool_, 0);
+
+    bloomDownDescSets_.assign(MAX_FRAMES_IN_FLIGHT, {});
+    bloomUpDescSets_.assign(MAX_FRAMES_IN_FLIGHT, {});
+
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        const uint32_t downCount = bloomMipCount_;
+        const uint32_t upCount = bloomMipCount_ > 1 ? bloomMipCount_ - 1 : 0;
+
+        bloomDownDescSets_[f].resize(downCount);
+        if (downCount > 0) {
+            std::vector<VkDescriptorSetLayout> layouts(downCount, bloomDescLayout_);
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            ai.descriptorPool = bloomDescPool_;
+            ai.descriptorSetCount = downCount;
+            ai.pSetLayouts = layouts.data();
+            vkAllocateDescriptorSets(device_, &ai, bloomDownDescSets_[f].data());
+        }
+
+        if (upCount > 0) {
+            bloomUpDescSets_[f].resize(upCount);
+            std::vector<VkDescriptorSetLayout> layouts(upCount, bloomDescLayout_);
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            ai.descriptorPool = bloomDescPool_;
+            ai.descriptorSetCount = upCount;
+            ai.pSetLayouts = layouts.data();
+            vkAllocateDescriptorSets(device_, &ai, bloomUpDescSets_[f].data());
+        }
+
+        for (uint32_t mip = 0; mip < bloomMipCount_; ++mip) {
+            VkDescriptorImageInfo src = (mip == 0)
+                ? VkDescriptorImageInfo{hdrSampler_, hdrResolveViews_[f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+                : VkDescriptorImageInfo{bloomSampler_, bloomViews_[f][mip - 1], VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo dst{VK_NULL_HANDLE, bloomViews_[f][mip], VK_IMAGE_LAYOUT_GENERAL};
+
+            VkWriteDescriptorSet w[2]{};
+            w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[0].dstSet = bloomDownDescSets_[f][mip];
+            w[0].dstBinding = 0;
+            w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[0].descriptorCount = 1;
+            w[0].pImageInfo = &src;
+            w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[1].dstSet = bloomDownDescSets_[f][mip];
+            w[1].dstBinding = 1;
+            w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            w[1].descriptorCount = 1;
+            w[1].pImageInfo = &dst;
+            vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+        }
+
+        for (uint32_t i = 1; i < bloomMipCount_; ++i) {
+            VkDescriptorImageInfo src{bloomSampler_, bloomViews_[f][i], VK_IMAGE_LAYOUT_GENERAL};
+            VkDescriptorImageInfo dst{VK_NULL_HANDLE, bloomViews_[f][i - 1], VK_IMAGE_LAYOUT_GENERAL};
+
+            VkWriteDescriptorSet w[2]{};
+            w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[0].dstSet = bloomUpDescSets_[f][i - 1];
+            w[0].dstBinding = 0;
+            w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[0].descriptorCount = 1;
+            w[0].pImageInfo = &src;
+            w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[1].dstSet = bloomUpDescSets_[f][i - 1];
+            w[1].dstBinding = 1;
+            w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            w[1].descriptorCount = 1;
+            w[1].pImageInfo = &dst;
+            vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+        }
+    }
+
+    updatePostDescriptors();
+}
+
+void VulkanRenderer::destroyBloomResources() {
+    for (size_t f = 0; f < bloomViews_.size(); ++f) {
+        for (size_t mip = 0; mip < bloomViews_[f].size(); ++mip) {
+            if (bloomViews_[f][mip]) vkDestroyImageView(device_, bloomViews_[f][mip], nullptr);
+            if (bloomImages_[f][mip]) vkDestroyImage(device_, bloomImages_[f][mip], nullptr);
+            if (bloomMemories_[f][mip]) vkFreeMemory(device_, bloomMemories_[f][mip], nullptr);
+        }
+    }
+    bloomViews_.clear();
+    bloomImages_.clear();
+    bloomMemories_.clear();
+    bloomDownDescSets_.clear();
+    bloomUpDescSets_.clear();
+    bloomMipCount_ = 0;
+}
+
+void VulkanRenderer::updatePostDescriptors() {
+    if (postDescSets_.empty() || hdrResolveViews_.empty() || bloomViews_.empty()) return;
+
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        VkDescriptorImageInfo hdrInfo{hdrSampler_, hdrResolveViews_[f], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo bloomInfo{bloomSampler_, bloomViews_[f][0], VK_IMAGE_LAYOUT_GENERAL};
+
+        VkWriteDescriptorSet w[2]{};
+        w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[0].dstSet = postDescSets_[f];
+        w[0].dstBinding = 0;
+        w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[0].descriptorCount = 1;
+        w[0].pImageInfo = &hdrInfo;
+        w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[1].dstSet = postDescSets_[f];
+        w[1].dstBinding = 1;
+        w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[1].descriptorCount = 1;
+        w[1].pImageInfo = &bloomInfo;
+        vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+    }
+}
+
 void VulkanRenderer::createHiZResources() {
     hizWidth_  = std::max(1u, swapchainExtent_.width  / 4);
     hizHeight_ = std::max(1u, swapchainExtent_.height / 4);
