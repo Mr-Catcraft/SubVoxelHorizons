@@ -22,6 +22,10 @@ const std::array<uint8_t, CHUNK_VOLUME>& Chunk::rawData() const {
     return blocks_;
 }
 
+std::array<uint8_t, CHUNK_VOLUME>& Chunk::rawDataMutable() {
+    return blocks_;
+}
+
 int Chunk::index(int x, int y, int z) {
     return x + CHUNK_SIZE_X * (z + CHUNK_SIZE_Z * y);
 }

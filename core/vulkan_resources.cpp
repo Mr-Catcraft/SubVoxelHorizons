@@ -20,6 +20,47 @@ void VulkanRenderer::createPersistentBuffer(VkDeviceSize size, VkBufferUsageFlag
     vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, mappedPtr);
 }
 
+void VulkanRenderer::createDeviceLocalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) const {
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = size; bi.usage = usage; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    vkCreateBuffer(device_, &bi, nullptr, &buffer);
+
+    VkMemoryRequirements req; vkGetBufferMemoryRequirements(device_, buffer, &req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    vkAllocateMemory(device_, &ai, nullptr, &memory);
+    vkBindBufferMemory(device_, buffer, memory, 0);
+}
+
+void VulkanRenderer::copyBuffer(VkBuffer src, VkBuffer dst, VkDeviceSize bytes) {
+    VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cbai.commandPool = commandPool_;
+    cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cbai.commandBufferCount = 1;
+    VkCommandBuffer cmd;
+    vkAllocateCommandBuffers(device_, &cbai, &cmd);
+
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(cmd, &bi);
+
+    VkBufferCopy region{0, 0, bytes};
+    vkCmdCopyBuffer(cmd, src, dst, 1, &region);
+    vkEndCommandBuffer(cmd);
+
+    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFence fence;
+    vkCreateFence(device_, &fci, nullptr, &fence);
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &cmd;
+    vkQueueSubmit(graphicsQueue_, 1, &submit, fence);
+    vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);
+    vkDestroyFence(device_, fence, nullptr);
+    vkFreeCommandBuffers(device_, commandPool_, 1, &cmd);
+}
+
 void VulkanRenderer::collectRetiredBuffers(bool forceAll) {
     for (auto it = retiredBuffers_.begin(); it != retiredBuffers_.end();) {
         if (forceAll || (frameCounter_ >= it->retireFrame + MAX_FRAMES_IN_FLIGHT + 1)) {
@@ -42,10 +83,28 @@ void VulkanRenderer::destroyAllWorldBuffers() {
     if (indirectBufferMapped_) vkUnmapMemory(device_, indirectBufferMemory_);
     if (indirectBuffer_) vkDestroyBuffer(device_, indirectBuffer_, nullptr);
     if (indirectBufferMemory_) vkFreeMemory(device_, indirectBufferMemory_, nullptr);
-    if (quadSsboMapped_) vkUnmapMemory(device_, quadSsboMemory_);
+    if (drawCountBufferMapped_) vkUnmapMemory(device_, drawCountBufferMemory_);
+    if (drawCountBuffer_) vkDestroyBuffer(device_, drawCountBuffer_, nullptr);
+    if (drawCountBufferMemory_) vkFreeMemory(device_, drawCountBufferMemory_, nullptr);
+    if (quadStagingMapped_) vkUnmapMemory(device_, quadStagingMemory_);
+    if (quadStaging_) vkDestroyBuffer(device_, quadStaging_, nullptr);
+    if (quadStagingMemory_) vkFreeMemory(device_, quadStagingMemory_, nullptr);
     if (quadSsbo_) vkDestroyBuffer(device_, quadSsbo_, nullptr);
     if (quadSsboMemory_) vkFreeMemory(device_, quadSsboMemory_, nullptr);
+    quadStagingFrameBytes_ = 0;
+    quadStagingCapacityBytes_ = 0;
     quadSsboCapacityBytes_ = 0;
+    quadArenaCapacityQuads_ = 0;
+    quadFreeRanges_.clear();
+    slotQuadRanges_.clear();
+    retiredQuadRanges_.clear();
+    chunkInfoCpu_.clear();
+    chunkInfoFrameBytes_ = 0;
+    chunkInfoDataBytes_ = 0;
+    indirectFrameBytes_ = 0;
+    indirectDataBytes_ = 0;
+    drawCountFrameBytes_ = 0;
+    drawCountDataBytes_ = 0;
     totalChunks_ = 0;
 }
 
@@ -59,82 +118,359 @@ void VulkanRenderer::destroyHiZResources() {
     if (hizSampler_) { vkDestroySampler(device_, hizSampler_, nullptr); hizSampler_ = VK_NULL_HANDLE; }
 }
 
-void VulkanRenderer::ensureQuadSsbo(VkDeviceSize requiredBytes) {
-    const VkDeviceSize safeBytes = std::max<VkDeviceSize>(requiredBytes, sizeof(uint64_t));
-    if (quadSsbo_ != VK_NULL_HANDLE && quadSsboCapacityBytes_ >= safeBytes) return;
+void VulkanRenderer::updateWorldDescriptors() {
+    std::vector<VkDescriptorBufferInfo> quadInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkDescriptorBufferInfo> matInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkDescriptorBufferInfo> chunkInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkWriteDescriptorSet> writes;
+    writes.reserve(MAX_FRAMES_IN_FLIGHT * 3);
 
-    if (quadSsbo_ != VK_NULL_HANDLE) {
-        retiredBuffers_.push_back({quadSsbo_, quadSsboMemory_, quadSsboMapped_, frameCounter_});
-        quadSsbo_ = VK_NULL_HANDLE; quadSsboMemory_ = VK_NULL_HANDLE; quadSsboMapped_ = nullptr;
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        VkDescriptorSet set = worldDescSets_[f];
+        if (quadSsbo_ != VK_NULL_HANDLE) {
+            quadInfos[f] = {quadSsbo_, 0, VK_WHOLE_SIZE};
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet = set; w.dstBinding = 0; w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            w.descriptorCount = 1; w.pBufferInfo = &quadInfos[f];
+            writes.push_back(w);
+        }
+        if (materialUbo_ != VK_NULL_HANDLE) {
+            matInfos[f] = {materialUbo_, 0, sizeof(MaterialTableUbo)};
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet = set; w.dstBinding = 1; w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            w.descriptorCount = 1; w.pBufferInfo = &matInfos[f];
+            writes.push_back(w);
+        }
+        if (chunkInfoSsbo_ != VK_NULL_HANDLE) {
+            chunkInfos[f] = {chunkInfoSsbo_, f * chunkInfoFrameBytes_, chunkInfoDataBytes_};
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet = set; w.dstBinding = 2; w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            w.descriptorCount = 1; w.pBufferInfo = &chunkInfos[f];
+            writes.push_back(w);
+        }
     }
 
-    const VkDeviceSize allocSize = std::max<VkDeviceSize>(safeBytes * 2, 1024ULL * 1024ULL);
-    createPersistentBuffer(allocSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, quadSsbo_, quadSsboMemory_, &quadSsboMapped_);
-    quadSsboCapacityBytes_ = allocSize;
+    if (!writes.empty()) {
+        vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+}
 
-    VkDescriptorBufferInfo ssboInfo{quadSsbo_, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = worldDescSet_; write.dstBinding = 0; write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    write.descriptorCount = 1; write.pBufferInfo = &ssboInfo;
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+void VulkanRenderer::ensureQuadArena(uint32_t requiredQuads) {
+    if (quadSsbo_ != VK_NULL_HANDLE && quadArenaCapacityQuads_ >= requiredQuads) return;
+
+    uint32_t newCap = quadArenaCapacityQuads_ ? quadArenaCapacityQuads_ : (1u << 22);
+    while (newCap < requiredQuads) newCap *= 2;
+
+    if (quadSsbo_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device_);
+
+    VkBuffer newBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory newMemory = VK_NULL_HANDLE;
+    createDeviceLocalBuffer(static_cast<VkDeviceSize>(newCap) * sizeof(uint64_t),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        newBuffer, newMemory);
+
+    if (quadSsbo_ != VK_NULL_HANDLE) {
+        copyBuffer(quadSsbo_, newBuffer, quadSsboCapacityBytes_);
+        vkDestroyBuffer(device_, quadSsbo_, nullptr);
+        vkFreeMemory(device_, quadSsboMemory_, nullptr);
+        quadFreeRanges_.push_back({quadArenaCapacityQuads_, newCap - quadArenaCapacityQuads_});
+    } else {
+        quadFreeRanges_.push_back({0, newCap});
+    }
+
+    quadSsbo_ = newBuffer;
+    quadSsboMemory_ = newMemory;
+    quadArenaCapacityQuads_ = newCap;
+    quadSsboCapacityBytes_ = static_cast<VkDeviceSize>(newCap) * sizeof(uint64_t);
+
+    updateWorldDescriptors();
+}
+
+void VulkanRenderer::ensureQuadStaging(VkDeviceSize perFrameBytes) {
+    const VkDeviceSize minFrameBytes = 4ull * 1024ull * 1024ull;
+    if (perFrameBytes < minFrameBytes) perFrameBytes = minFrameBytes;
+    if (quadStaging_ != VK_NULL_HANDLE && quadStagingFrameBytes_ >= perFrameBytes) return;
+
+    if (quadStaging_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+        vkUnmapMemory(device_, quadStagingMemory_);
+        vkDestroyBuffer(device_, quadStaging_, nullptr);
+        vkFreeMemory(device_, quadStagingMemory_, nullptr);
+    }
+
+    quadStagingFrameBytes_ = perFrameBytes;
+    quadStagingCapacityBytes_ = perFrameBytes * MAX_FRAMES_IN_FLIGHT;
+    createPersistentBuffer(quadStagingCapacityBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        quadStaging_, quadStagingMemory_, &quadStagingMapped_);
+}
+
+bool VulkanRenderer::allocQuadRange(uint32_t count, uint32_t& offset) {
+    if (count == 0) { offset = 0; return true; }
+
+    for (size_t i = 0; i < quadFreeRanges_.size(); ++i) {
+        auto& range = quadFreeRanges_[i];
+        if (range.second >= count) {
+            offset = range.first;
+            range.first += count;
+            range.second -= count;
+            if (range.second == 0) quadFreeRanges_.erase(quadFreeRanges_.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        }
+    }
+
+    uint32_t newCap = quadArenaCapacityQuads_ ? quadArenaCapacityQuads_ * 2 : (1u << 20);
+    while (newCap < quadArenaCapacityQuads_ + count) newCap *= 2;
+    ensureQuadArena(newCap);
+
+    for (size_t i = 0; i < quadFreeRanges_.size(); ++i) {
+        auto& range = quadFreeRanges_[i];
+        if (range.second >= count) {
+            offset = range.first;
+            range.first += count;
+            range.second -= count;
+            if (range.second == 0) quadFreeRanges_.erase(quadFreeRanges_.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        }
+    }
+    return false;
+}
+
+void VulkanRenderer::releaseQuadRange(uint32_t offset, uint32_t count) {
+    if (count == 0) return;
+    retiredQuadRanges_.push_back({offset, count, submitCounter_});
+}
+
+void VulkanRenderer::processRetiredQuadRanges() {
+    for (size_t i = 0; i < retiredQuadRanges_.size();) {
+        const auto& r = retiredQuadRanges_[i];
+        if (submitCounter_ < r.retireFrame + MAX_FRAMES_IN_FLIGHT + 1) { ++i; continue; }
+
+        uint32_t offset = r.offset;
+        uint32_t count = r.count;
+        size_t insertAt = 0;
+        while (insertAt < quadFreeRanges_.size() && quadFreeRanges_[insertAt].first < offset) ++insertAt;
+        quadFreeRanges_.insert(quadFreeRanges_.begin() + static_cast<std::ptrdiff_t>(insertAt), {offset, count});
+
+        if (insertAt + 1 < quadFreeRanges_.size()) {
+            auto& cur = quadFreeRanges_[insertAt];
+            auto& next = quadFreeRanges_[insertAt + 1];
+            if (cur.first + cur.second == next.first) {
+                cur.second += next.second;
+                quadFreeRanges_.erase(quadFreeRanges_.begin() + static_cast<std::ptrdiff_t>(insertAt + 1));
+            }
+        }
+        if (insertAt > 0) {
+            auto& prev = quadFreeRanges_[insertAt - 1];
+            auto& cur = quadFreeRanges_[insertAt];
+            if (prev.first + prev.second == cur.first) {
+                prev.second += cur.second;
+                quadFreeRanges_.erase(quadFreeRanges_.begin() + static_cast<std::ptrdiff_t>(insertAt));
+            }
+        }
+
+        retiredQuadRanges_.erase(retiredQuadRanges_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+void VulkanRenderer::applyChunkUpdates(VkCommandBuffer cmd, const std::vector<world::ChunkMeshUpdate>& updates) {
+    VkDeviceSize totalBytes = 0;
+    for (const auto& upd : updates) {
+        if (upd.mesh && !upd.mesh->quads.empty()) {
+            totalBytes += static_cast<VkDeviceSize>(upd.mesh->quads.size()) * sizeof(uint64_t);
+        }
+    }
+    if (totalBytes > 0) ensureQuadStaging(totalBytes);
+
+    for (const auto& upd : updates) {
+        const uint32_t slot = upd.slotIndex;
+        if (slot >= chunkInfoCpu_.size()) continue;
+
+        const QuadRange oldRange = slotQuadRanges_[slot];
+        if (oldRange.count > 0) releaseQuadRange(oldRange.offset, oldRange.count);
+
+        world::ChunkGPUInfo info{};
+        info.offsetCount = glm::uvec4(0u);
+
+        if (upd.mesh && !upd.mesh->quads.empty()) {
+            const uint32_t count = static_cast<uint32_t>(upd.mesh->quads.size());
+            uint32_t offset = 0;
+            if (allocQuadRange(count, offset)) {
+                info.offsetCount.x = offset;
+                info.offsetCount.y = upd.mesh->waterOffset;
+                info.offsetCount.z = upd.mesh->waterCount;
+                info.aabbMin = glm::vec4(
+                    static_cast<float>(upd.coord.x * world::CHUNK_SIZE_X),
+                    static_cast<float>(upd.coord.y * world::CHUNK_SIZE_Y),
+                    static_cast<float>(upd.coord.z * world::CHUNK_SIZE_Z), 0.0f);
+                info.aabbMax = info.aabbMin + glm::vec4(
+                    static_cast<float>(world::CHUNK_SIZE_X),
+                    static_cast<float>(world::CHUNK_SIZE_Y),
+                    static_cast<float>(world::CHUNK_SIZE_Z), 0.0f);
+                slotQuadRanges_[slot] = {offset, count};
+            } else {
+                slotQuadRanges_[slot] = {0, 0};
+            }
+        } else {
+            slotQuadRanges_[slot] = {0, 0};
+        }
+
+        chunkInfoCpu_[slot] = info;
+    }
+
+    if (!chunkInfoCpu_.empty()) {
+        std::memcpy(static_cast<uint8_t*>(chunkInfoSsboMapped_) + currentFrame_ * chunkInfoFrameBytes_,
+            chunkInfoCpu_.data(), static_cast<size_t>(chunkInfoDataBytes_));
+    }
+
+    if (totalBytes > 0 && quadStaging_ != VK_NULL_HANDLE && quadSsbo_ != VK_NULL_HANDLE) {
+        VkMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        toTransfer.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+        toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0, 1, &toTransfer, 0, nullptr, 0, nullptr);
+
+        quadCopies_.clear();
+        VkDeviceSize stagingOffset = static_cast<VkDeviceSize>(currentFrame_) * quadStagingFrameBytes_;
+
+        for (const auto& upd : updates) {
+            if (!upd.mesh || upd.mesh->quads.empty()) continue;
+            const uint32_t slot = upd.slotIndex;
+            if (slot >= slotQuadRanges_.size()) continue;
+            const QuadRange range = slotQuadRanges_[slot];
+            if (range.count != static_cast<uint32_t>(upd.mesh->quads.size())) continue;
+
+            const VkDeviceSize bytes = static_cast<VkDeviceSize>(range.count) * sizeof(uint64_t);
+            std::memcpy(static_cast<uint8_t*>(quadStagingMapped_) + stagingOffset,
+                upd.mesh->quads.data(), static_cast<size_t>(bytes));
+
+            VkBufferCopy copy{};
+            copy.srcOffset = stagingOffset;
+            copy.dstOffset = static_cast<VkDeviceSize>(range.offset) * sizeof(uint64_t);
+            copy.size = bytes;
+            quadCopies_.push_back(copy);
+            stagingOffset += bytes;
+        }
+
+        if (!quadCopies_.empty()) {
+            vkCmdCopyBuffer(cmd, quadStaging_, quadSsbo_,
+                static_cast<uint32_t>(quadCopies_.size()), quadCopies_.data());
+
+            VkMemoryBarrier toVertex{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            toVertex.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            toVertex.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                0, 1, &toVertex, 0, nullptr, 0, nullptr);
+        }
+    }
 }
 
 void VulkanRenderer::ensureChunkBuffers(uint32_t chunkCount) {
-    const VkDeviceSize infoSize = static_cast<VkDeviceSize>(chunkCount) * sizeof(world::ChunkGPUInfo);
-    const VkDeviceSize indirectSize = static_cast<VkDeviceSize>(chunkCount) * 2 * sizeof(VkDrawIndirectCommand);
+    const VkDeviceSize infoBytes = static_cast<VkDeviceSize>(chunkCount) * sizeof(world::ChunkGPUInfo);
+    const VkDeviceSize indirectBytes = static_cast<VkDeviceSize>(chunkCount) * 2 * sizeof(VkDrawIndirectCommand);
+    const VkDeviceSize countBytes = 2 * sizeof(uint32_t);
+    const VkDeviceSize align = bufferOffsetAlignment_ ? bufferOffsetAlignment_ : 1;
+    const VkDeviceSize infoStride = (infoBytes + align - 1) / align * align;
+    const VkDeviceSize indirectStride = (indirectBytes + align - 1) / align * align;
+    const VkDeviceSize countStride = (countBytes + align - 1) / align * align;
 
-    if (chunkInfoSsbo_ == VK_NULL_HANDLE) {
-        const VkDeviceSize infoAlloc = std::max<VkDeviceSize>(infoSize, 1024);
-        const VkDeviceSize indirectAlloc = std::max<VkDeviceSize>(indirectSize, 1024);
-
-        createPersistentBuffer(infoAlloc,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            chunkInfoSsbo_, chunkInfoSsboMemory_, &chunkInfoSsboMapped_);
-        createPersistentBuffer(indirectAlloc,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
-            indirectBuffer_, indirectBufferMemory_, &indirectBufferMapped_);
-
-        std::memset(chunkInfoSsboMapped_, 0, static_cast<size_t>(infoAlloc));
-        std::memset(indirectBufferMapped_, 0, static_cast<size_t>(indirectAlloc));
-
-        VkDescriptorBufferInfo chunkInfoDesc{chunkInfoSsbo_, 0, VK_WHOLE_SIZE};
-        VkDescriptorBufferInfo indirectDesc{indirectBuffer_, 0, VK_WHOLE_SIZE};
-
-        VkWriteDescriptorSet writes[3]{};
-        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[0].dstSet = computeDescSet_; writes[0].dstBinding = 0;
-        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[0].descriptorCount = 1; writes[0].pBufferInfo = &chunkInfoDesc;
-
-        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[1].dstSet = computeDescSet_; writes[1].dstBinding = 1;
-        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[1].descriptorCount = 1; writes[1].pBufferInfo = &indirectDesc;
-
-        writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[2].dstSet = worldDescSet_; writes[2].dstBinding = 2;
-        writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[2].descriptorCount = 1; writes[2].pBufferInfo = &chunkInfoDesc;
-
-        vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
-
-        VkDescriptorImageInfo hizInfo{hizSampler_, hizSamplerView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet writeHiz{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        writeHiz.dstSet = computeDescSet_; writeHiz.dstBinding = 2;
-        writeHiz.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writeHiz.descriptorCount = 1; writeHiz.pImageInfo = &hizInfo;
-        vkUpdateDescriptorSets(device_, 1, &writeHiz, 0, nullptr);
+    if (chunkInfoSsbo_ != VK_NULL_HANDLE &&
+        chunkInfoFrameBytes_ == infoStride &&
+        chunkInfoDataBytes_ == infoBytes &&
+        indirectFrameBytes_ == indirectStride &&
+        indirectDataBytes_ == indirectBytes &&
+        drawCountFrameBytes_ == countStride &&
+        drawCountDataBytes_ == countBytes &&
+        totalChunks_ == chunkCount) {
+        return;
     }
+
+    if (chunkInfoSsbo_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+        vkUnmapMemory(device_, chunkInfoSsboMemory_);
+        vkDestroyBuffer(device_, chunkInfoSsbo_, nullptr);
+        vkFreeMemory(device_, chunkInfoSsboMemory_, nullptr);
+        vkUnmapMemory(device_, indirectBufferMemory_);
+        vkDestroyBuffer(device_, indirectBuffer_, nullptr);
+        vkFreeMemory(device_, indirectBufferMemory_, nullptr);
+        vkUnmapMemory(device_, drawCountBufferMemory_);
+        vkDestroyBuffer(device_, drawCountBuffer_, nullptr);
+        vkFreeMemory(device_, drawCountBufferMemory_, nullptr);
+        chunkInfoSsbo_ = VK_NULL_HANDLE;
+        indirectBuffer_ = VK_NULL_HANDLE;
+        drawCountBuffer_ = VK_NULL_HANDLE;
+    }
+
+    chunkInfoFrameBytes_ = infoStride;
+    chunkInfoDataBytes_ = infoBytes;
+    indirectFrameBytes_ = indirectStride;
+    indirectDataBytes_ = indirectBytes;
+    drawCountFrameBytes_ = countStride;
+    drawCountDataBytes_ = countBytes;
+
+    createPersistentBuffer(infoStride * MAX_FRAMES_IN_FLIGHT,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        chunkInfoSsbo_, chunkInfoSsboMemory_, &chunkInfoSsboMapped_);
+    createPersistentBuffer(indirectStride * MAX_FRAMES_IN_FLIGHT,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+        indirectBuffer_, indirectBufferMemory_, &indirectBufferMapped_);
+    createPersistentBuffer(countStride * MAX_FRAMES_IN_FLIGHT,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+        drawCountBuffer_, drawCountBufferMemory_, &drawCountBufferMapped_);
+
+    std::memset(chunkInfoSsboMapped_, 0, static_cast<size_t>(infoStride * MAX_FRAMES_IN_FLIGHT));
+    std::memset(indirectBufferMapped_, 0, static_cast<size_t>(indirectStride * MAX_FRAMES_IN_FLIGHT));
+    std::memset(drawCountBufferMapped_, 0, static_cast<size_t>(countStride * MAX_FRAMES_IN_FLIGHT));
+
+    chunkInfoCpu_.assign(chunkCount, world::ChunkGPUInfo{});
+    slotQuadRanges_.assign(chunkCount, QuadRange{});
+    totalChunks_ = chunkCount;
+
+    updateWorldDescriptors();
+
+    std::vector<VkDescriptorBufferInfo> chunkInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkDescriptorBufferInfo> indirectInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkDescriptorBufferInfo> countInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkDescriptorImageInfo> hizInfos(MAX_FRAMES_IN_FLIGHT);
+    std::vector<VkWriteDescriptorSet> writes;
+    writes.reserve(MAX_FRAMES_IN_FLIGHT * 4);
+
+    for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+        VkDescriptorSet set = computeDescSets_[f];
+        chunkInfos[f] = {chunkInfoSsbo_, f * chunkInfoFrameBytes_, chunkInfoDataBytes_};
+        indirectInfos[f] = {indirectBuffer_, f * indirectFrameBytes_, indirectDataBytes_};
+        countInfos[f] = {drawCountBuffer_, f * drawCountFrameBytes_, drawCountDataBytes_};
+
+        VkWriteDescriptorSet w0{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w0.dstSet = set; w0.dstBinding = 0; w0.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w0.descriptorCount = 1; w0.pBufferInfo = &chunkInfos[f];
+        writes.push_back(w0);
+
+        VkWriteDescriptorSet w1{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w1.dstSet = set; w1.dstBinding = 1; w1.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w1.descriptorCount = 1; w1.pBufferInfo = &indirectInfos[f];
+        writes.push_back(w1);
+
+        VkWriteDescriptorSet w3{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w3.dstSet = set; w3.dstBinding = 3; w3.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w3.descriptorCount = 1; w3.pBufferInfo = &countInfos[f];
+        writes.push_back(w3);
+
+        if (hizSamplerView_ != VK_NULL_HANDLE) {
+            hizInfos[f] = {hizSampler_, hizSamplerView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet w2{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w2.dstSet = set; w2.dstBinding = 2; w2.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w2.descriptorCount = 1; w2.pImageInfo = &hizInfos[f];
+            writes.push_back(w2);
+        }
+    }
+
+    vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 
 void VulkanRenderer::updateMaterialTable() {
     if (materialUbo_ == VK_NULL_HANDLE) {
         createPersistentBuffer(sizeof(MaterialTableUbo), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, materialUbo_, materialUboMemory_, &materialUboMapped_);
-        VkDescriptorBufferInfo uboInfo{materialUbo_, 0, sizeof(MaterialTableUbo)};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = worldDescSet_; write.dstBinding = 1; write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        write.descriptorCount = 1; write.pBufferInfo = &uboInfo;
-        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        updateWorldDescriptors();
     }
     MaterialTableUbo table{};
     for (auto& c : table.colors) c = glm::vec4(0.80f, 0.80f, 0.80f, 1.0f);
@@ -149,12 +485,11 @@ void VulkanRenderer::updateMaterialTable() {
 }
 
 void VulkanRenderer::uploadWorldQuads(const world::World& world) {
-    totalChunks_ = world.slotCapacity();
-    if (totalChunks_ == 0) return;
+    const uint32_t capacity = world.slotCapacity();
+    if (capacity == 0) return;
 
-    const VkDeviceSize quadBytes = static_cast<VkDeviceSize>(totalChunks_) * world::World::QUAD_SLOT_CAPACITY * sizeof(uint64_t);
-    ensureQuadSsbo(quadBytes);
-    ensureChunkBuffers(totalChunks_);
+    ensureQuadArena(1u << 22);
+    ensureChunkBuffers(capacity);
 }
 
 void VulkanRenderer::createCommandPoolAndBuffers() {
@@ -241,13 +576,19 @@ void VulkanRenderer::createHiZResources() {
     si.maxLod = VK_LOD_CLAMP_NONE;
     vkCreateSampler(device_, &si, nullptr, &hizSampler_);
 
-    if (computeDescSet_ != VK_NULL_HANDLE) {
-        VkDescriptorImageInfo hizInfo{hizSampler_, hizSamplerView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet writeHiz{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        writeHiz.dstSet = computeDescSet_; writeHiz.dstBinding = 2;
-        writeHiz.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writeHiz.descriptorCount = 1; writeHiz.pImageInfo = &hizInfo;
-        vkUpdateDescriptorSets(device_, 1, &writeHiz, 0, nullptr);
+    if (!computeDescSets_.empty()) {
+        std::vector<VkDescriptorImageInfo> hizInfos(MAX_FRAMES_IN_FLIGHT);
+        std::vector<VkWriteDescriptorSet> writes(MAX_FRAMES_IN_FLIGHT);
+        for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
+            hizInfos[f] = {hizSampler_, hizSamplerView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            writes[f] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[f].dstSet = computeDescSets_[f];
+            writes[f].dstBinding = 2;
+            writes[f].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[f].descriptorCount = 1;
+            writes[f].pImageInfo = &hizInfos[f];
+        }
+        vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
     if (hizBuildDescSet_ != VK_NULL_HANDLE) {

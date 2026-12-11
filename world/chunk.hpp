@@ -45,6 +45,7 @@ public:
     int chunkZ() const;
 
     const std::array<uint8_t, CHUNK_VOLUME>& rawData() const;
+    std::array<uint8_t, CHUNK_VOLUME>& rawDataMutable();
 
 private:
     int chunkX_ = 0;

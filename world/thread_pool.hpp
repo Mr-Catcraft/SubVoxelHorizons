@@ -33,6 +33,15 @@ public:
     ThreadPool(const ThreadPool&) = delete;
     ThreadPool& operator=(const ThreadPool&) = delete;
 
+    void submit(std::function<void()> task) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stop_) throw std::runtime_error("ThreadPool is stopped");
+            tasks_.emplace(std::move(task));
+        }
+        cv_.notify_one();
+    }
+
     template <class F, class... Args>
     auto enqueue(F&& f, Args&&... args)
         -> std::future<typename std::invoke_result_t<F, Args...>> {

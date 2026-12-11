@@ -82,7 +82,7 @@ void VulkanRenderer::initVulkan() {
 
     createSkyPipeline();
     createHighlightPipeline();
-    ensureQuadSsbo(1024ULL * 1024ULL);
+    ensureQuadArena(1u << 22);
     updateMaterialTable();
     createFramebuffers();
     createSyncObjects();

@@ -54,7 +54,7 @@ public:
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
 
     void uploadWorldQuads(const world::World& world);
-    void drawFrame(
+    bool drawFrame(
         const glm::mat4& viewProj,
         const glm::vec3& camPos,
         const glm::vec2& camAngularVel,
@@ -111,7 +111,7 @@ private:
 
     VkDescriptorSetLayout worldDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool worldDescPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet worldDescSet_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> worldDescSets_;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
     VkPipeline waterPipeline_ = VK_NULL_HANDLE;
@@ -121,7 +121,7 @@ private:
 
     VkDescriptorSetLayout computeDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool computeDescPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet computeDescSet_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> computeDescSets_;
     VkPipelineLayout computePipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline computePipeline_ = VK_NULL_HANDLE;
 
@@ -156,19 +156,53 @@ private:
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> commandBuffers_;
 
+    struct QuadRange {
+        uint32_t offset = 0;
+        uint32_t count = 0;
+    };
+    struct RetiredQuadRange {
+        uint32_t offset = 0;
+        uint32_t count = 0;
+        uint64_t retireFrame = 0;
+    };
+
     VkBuffer quadSsbo_ = VK_NULL_HANDLE;
     VkDeviceMemory quadSsboMemory_ = VK_NULL_HANDLE;
     VkDeviceSize quadSsboCapacityBytes_ = 0;
-    void* quadSsboMapped_ = nullptr;
+    uint32_t quadArenaCapacityQuads_ = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> quadFreeRanges_;
+    std::vector<QuadRange> slotQuadRanges_;
+    std::vector<RetiredQuadRange> retiredQuadRanges_;
+
+    VkBuffer quadStaging_ = VK_NULL_HANDLE;
+    VkDeviceMemory quadStagingMemory_ = VK_NULL_HANDLE;
+    void* quadStagingMapped_ = nullptr;
+    VkDeviceSize quadStagingFrameBytes_ = 0;
+    VkDeviceSize quadStagingCapacityBytes_ = 0;
+    std::vector<VkBufferCopy> quadCopies_;
 
     VkBuffer chunkInfoSsbo_ = VK_NULL_HANDLE;
     VkDeviceMemory chunkInfoSsboMemory_ = VK_NULL_HANDLE;
     void* chunkInfoSsboMapped_ = nullptr;
+    VkDeviceSize chunkInfoFrameBytes_ = 0;
+    VkDeviceSize chunkInfoDataBytes_ = 0;
+    std::vector<world::ChunkGPUInfo> chunkInfoCpu_;
     uint32_t totalChunks_ = 0;
 
     VkBuffer indirectBuffer_ = VK_NULL_HANDLE;
     VkDeviceMemory indirectBufferMemory_ = VK_NULL_HANDLE;
     void* indirectBufferMapped_ = nullptr;
+    VkDeviceSize indirectFrameBytes_ = 0;
+    VkDeviceSize indirectDataBytes_ = 0;
+
+    VkBuffer drawCountBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory drawCountBufferMemory_ = VK_NULL_HANDLE;
+    void* drawCountBufferMapped_ = nullptr;
+    VkDeviceSize drawCountFrameBytes_ = 0;
+    VkDeviceSize drawCountDataBytes_ = 0;
+    VkDeviceSize bufferOffsetAlignment_ = 256;
+    PFN_vkCmdDrawIndirectCount vkCmdDrawIndirectCount_ = nullptr;
+    bool drawIndirectCountSupported_ = false;
 
     VkBuffer materialUbo_ = VK_NULL_HANDLE;
     VkDeviceMemory materialUboMemory_ = VK_NULL_HANDLE;
@@ -176,12 +210,14 @@ private:
 
     std::vector<RetiredBuffer> retiredBuffers_;
     uint32_t frameCounter_ = 0;
+    uint64_t submitCounter_ = 0;
     glm::mat4 prevViewProj_{1.0f};
     bool hasPrevViewProj_ = false;
+    double lastHudUpdateTime_ = 0.0;
 
     std::unique_ptr<gui::DebugHud> hud_;
 
-    static constexpr int MAX_FRAMES_IN_FLIGHT = 1;
+    static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
     std::vector<VkSemaphore> imageAvailableSemaphores_;
     std::vector<VkSemaphore> renderFinishedSemaphores_;
     std::vector<VkFence> inFlightFences_;
@@ -209,7 +245,13 @@ private:
     void createCommandPoolAndBuffers();
     void createSyncObjects();
 
-    void ensureQuadSsbo(VkDeviceSize requiredBytes);
+    void ensureQuadArena(uint32_t requiredQuads);
+    void ensureQuadStaging(VkDeviceSize perFrameBytes);
+    bool allocQuadRange(uint32_t count, uint32_t& offset);
+    void releaseQuadRange(uint32_t offset, uint32_t count);
+    void processRetiredQuadRanges();
+    void applyChunkUpdates(VkCommandBuffer cmd, const std::vector<world::ChunkMeshUpdate>& updates);
+    void updateWorldDescriptors();
     void ensureChunkBuffers(uint32_t chunkCount);
     void updateMaterialTable();
     void collectRetiredBuffers(bool forceAll);
@@ -223,6 +265,8 @@ private:
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     void createPersistentBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory, void** mappedPtr) const;
+    void createDeviceLocalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) const;
+    void copyBuffer(VkBuffer src, VkBuffer dst, VkDeviceSize bytes);
     void recordHiZBuild(VkCommandBuffer cmd);
     void recordCommandBuffer(
         VkCommandBuffer cmd,

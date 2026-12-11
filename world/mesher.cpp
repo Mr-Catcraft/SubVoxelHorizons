@@ -55,8 +55,8 @@ void emitAxisGreedy(
     const int uSize = dims[uAxis];
     const int vSize = dims[vAxis];
 
-    std::vector<CellFace> mask(static_cast<size_t>(uSize * vSize));
-    std::vector<bool> visited(static_cast<size_t>(uSize * vSize));
+    std::array<CellFace, CHUNK_SIZE_X * CHUNK_SIZE_Z> mask{};
+    std::array<uint8_t, CHUNK_SIZE_X * CHUNK_SIZE_Z> visited{};
 
     auto toWorld = [&](int a, int u, int v) -> glm::ivec3 {
         int c[3]{};

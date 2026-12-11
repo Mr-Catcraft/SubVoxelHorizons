@@ -46,7 +46,7 @@ int TerrainGenerator::heightAt(float x, float z, const Climate& c) const {
     return std::clamp(yi, 1, WORLD_MAX_Y - 4);
 }
 
-void TerrainGenerator::getSurfaceBlocks(const Climate& c, Biome biome, BlockType& top, BlockType& filler) const {
+void TerrainGenerator::getSurfaceBlocks(Biome biome, BlockType& top, BlockType& filler) const {
     top = BlockType::Grass;
     filler = BlockType::Dirt;
 

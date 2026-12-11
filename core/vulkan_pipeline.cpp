@@ -39,19 +39,21 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &worldDescLayout_);
 
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
-    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1};
+    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * MAX_FRAMES_IN_FLIGHT};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, MAX_FRAMES_IN_FLIGHT};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolInfo.maxSets = 1;
+    poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT;
     poolInfo.poolSizeCount = 2;
     poolInfo.pPoolSizes = poolSizes.data();
     vkCreateDescriptorPool(device_, &poolInfo, nullptr, &worldDescPool_);
 
+    std::vector<VkDescriptorSetLayout> worldLayouts(MAX_FRAMES_IN_FLIGHT, worldDescLayout_);
+    worldDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
     VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocInfo.descriptorPool = worldDescPool_;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &worldDescLayout_;
-    vkAllocateDescriptorSets(device_, &allocInfo, &worldDescSet_);
+    allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+    allocInfo.pSetLayouts = worldLayouts.data();
+    vkAllocateDescriptorSets(device_, &allocInfo, worldDescSets_.data());
 
     auto vertModule = createShaderModule(readBinaryFile(shaderDir_ + "/cube.vert.spv"));
     auto fragModule = createShaderModule(readBinaryFile(shaderDir_ + "/cube.frag.spv"));
@@ -129,27 +131,30 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
 }
 
 void VulkanRenderer::createComputeDescriptorsAndPipeline() {
-    std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+    std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
     bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     bindings[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
 
     VkDescriptorSetLayoutCreateInfo setLayoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    setLayoutInfo.bindingCount = 3; setLayoutInfo.pBindings = bindings.data();
+    setLayoutInfo.bindingCount = 4; setLayoutInfo.pBindings = bindings.data();
     vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &computeDescLayout_);
 
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
-    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * MAX_FRAMES_IN_FLIGHT};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_FRAMES_IN_FLIGHT};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolInfo.maxSets = 1; poolInfo.poolSizeCount = 2; poolInfo.pPoolSizes = poolSizes.data();
+    poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT; poolInfo.poolSizeCount = 2; poolInfo.pPoolSizes = poolSizes.data();
     vkCreateDescriptorPool(device_, &poolInfo, nullptr, &computeDescPool_);
 
+    std::vector<VkDescriptorSetLayout> computeLayouts(MAX_FRAMES_IN_FLIGHT, computeDescLayout_);
+    computeDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
     VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocInfo.descriptorPool = computeDescPool_;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &computeDescLayout_;
-    vkAllocateDescriptorSets(device_, &allocInfo, &computeDescSet_);
+    allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+    allocInfo.pSetLayouts = computeLayouts.data();
+    vkAllocateDescriptorSets(device_, &allocInfo, computeDescSets_.data());
 
     auto compModule = createShaderModule(readBinaryFile(shaderDir_ + "/cull.comp.spv"));
     VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, compModule, "main", nullptr};

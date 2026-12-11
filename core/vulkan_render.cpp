@@ -57,45 +57,26 @@ void VulkanRenderer::recordCommandBuffer(
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(cmd, &beginInfo);
 
-    if (hud_) hud_->updateTexture(cmd, metrics);
-
-    if (!updates.empty()) {
-        auto* quadDst = static_cast<uint64_t*>(quadSsboMapped_);
-        auto* infoDst = static_cast<world::ChunkGPUInfo*>(chunkInfoSsboMapped_);
-
-        for (const auto& upd : updates) {
-            const uint32_t slot = upd.slotIndex;
-            if (slot == world::ChunkSlotAllocator::INVALID_SLOT) continue;
-
-            world::ChunkGPUInfo info{};
-            info.offsetCount.x = slot * world::World::QUAD_SLOT_CAPACITY;
-            info.offsetCount.y = upd.mesh ? upd.mesh->waterOffset : 0u;
-            info.offsetCount.z = upd.mesh ? upd.mesh->waterCount : 0u;
-            info.offsetCount.w = 0;
-
-            if (upd.mesh && !upd.mesh->quads.empty()) {
-                info.aabbMin = glm::vec4(
-                    static_cast<float>(upd.coord.x * world::CHUNK_SIZE_X),
-                    static_cast<float>(upd.coord.y * world::CHUNK_SIZE_Y),
-                    static_cast<float>(upd.coord.z * world::CHUNK_SIZE_Z), 0.0f);
-                info.aabbMax = info.aabbMin + glm::vec4(
-                    static_cast<float>(world::CHUNK_SIZE_X),
-                    static_cast<float>(world::CHUNK_SIZE_Y),
-                    static_cast<float>(world::CHUNK_SIZE_Z), 0.0f);
-
-                std::memcpy(quadDst + info.offsetCount.x, upd.mesh->quads.data(), upd.mesh->quads.size() * sizeof(uint64_t));
-            }
-            infoDst[slot] = info;
-        }
-
-        VkMemoryBarrier bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        bar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-        bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-        vkCmdPipelineBarrier(cmd,
-            VK_PIPELINE_STAGE_HOST_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
-            0, 1, &bar, 0, nullptr, 0, nullptr);
+    const double now = glfwGetTime();
+    if (hud_ && now - lastHudUpdateTime_ >= 0.1) {
+        hud_->updateTexture(cmd, metrics, currentFrame_);
+        lastHudUpdateTime_ = now;
     }
+
+    applyChunkUpdates(cmd, updates);
+
+    if (drawCountBufferMapped_) {
+        std::memset(static_cast<uint8_t*>(drawCountBufferMapped_) + currentFrame_ * drawCountFrameBytes_,
+            0, static_cast<size_t>(drawCountDataBytes_));
+    }
+
+    VkMemoryBarrier hostBar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    hostBar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+    hostBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    vkCmdPipelineBarrier(cmd,
+        VK_PIPELINE_STAGE_HOST_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        0, 1, &hostBar, 0, nullptr, 0, nullptr);
 
     if (totalChunks_ > 0 && computePipeline_ != VK_NULL_HANDLE) {
         CullPushConstants pc{};
@@ -108,10 +89,14 @@ void VulkanRenderer::recordCommandBuffer(
             static_cast<float>(hizWidth_),
             static_cast<float>(hizHeight_));
         pc.camAngVel = glm::vec4(camAngularVel.x, camAngularVel.y, 0.0f, 0.0f);
-        pc.hizParams = glm::vec4(static_cast<float>(hizMipCount_), 0.0f, 0.0f, 0.0f);
+        pc.hizParams = glm::vec4(
+            static_cast<float>(hizMipCount_),
+            0.0f,
+            0.0f,
+            drawIndirectCountSupported_ ? 1.0f : 0.0f);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &computeDescSet_, 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &computeDescSets_[currentFrame_], 0, nullptr);
         vkCmdPushConstants(cmd, computePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (totalChunks_ + 63) / 64, 1, 1);
 
@@ -158,13 +143,27 @@ void VulkanRenderer::recordCommandBuffer(
 
         vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 
+        const VkDeviceSize frameOffset = static_cast<VkDeviceSize>(currentFrame_) * indirectFrameBytes_;
+        const VkDeviceSize waterOffset = frameOffset + static_cast<VkDeviceSize>(totalChunks_) * sizeof(VkDrawIndirectCommand);
+        const VkDeviceSize countOffset = static_cast<VkDeviceSize>(currentFrame_) * drawCountFrameBytes_;
+
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSet_, 0, nullptr);
-        vkCmdDrawIndirect(cmd, indirectBuffer_, 0, totalChunks_, sizeof(VkDrawIndirectCommand));
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
+        if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
+            vkCmdDrawIndirectCount_(cmd, indirectBuffer_, frameOffset, drawCountBuffer_, countOffset,
+                totalChunks_, sizeof(VkDrawIndirectCommand));
+        } else {
+            vkCmdDrawIndirect(cmd, indirectBuffer_, frameOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
+        }
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSet_, 0, nullptr);
-        vkCmdDrawIndirect(cmd, indirectBuffer_, totalChunks_ * sizeof(VkDrawIndirectCommand), totalChunks_, sizeof(VkDrawIndirectCommand));
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
+        if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
+            vkCmdDrawIndirectCount_(cmd, indirectBuffer_, waterOffset, drawCountBuffer_, countOffset + sizeof(uint32_t),
+                totalChunks_, sizeof(VkDrawIndirectCommand));
+        } else {
+            vkCmdDrawIndirect(cmd, indirectBuffer_, waterOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
+        }
     }
 
     if (highlightBlock.w > 0.5f) {
@@ -220,7 +219,7 @@ void VulkanRenderer::recordCommandBuffer(
     vkEndCommandBuffer(cmd);
 }
 
-void VulkanRenderer::drawFrame(
+bool VulkanRenderer::drawFrame(
     const glm::mat4& viewProj, const glm::vec3& camPos,
     const glm::vec2& camAngularVel,
     const world::World& world, gui::DebugMetrics& metrics, const glm::vec4& highlightBlock)
@@ -238,10 +237,11 @@ void VulkanRenderer::drawFrame(
     }
 
     vkWaitForFences(device_, 1, &inFlightFences_[currentFrame_], VK_TRUE, UINT64_MAX);
+    processRetiredQuadRanges();
     uint32_t imageIndex;
     VkResult acquireRes = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, imageAvailableSemaphores_[currentFrame_], VK_NULL_HANDLE, &imageIndex);
 
-    if (acquireRes == VK_ERROR_OUT_OF_DATE_KHR) { recreateSwapchain(); return; }
+    if (acquireRes == VK_ERROR_OUT_OF_DATE_KHR) { recreateSwapchain(); return false; }
     if (acquireRes != VK_SUCCESS && acquireRes != VK_SUBOPTIMAL_KHR)
         throw std::runtime_error("Failed to acquire Swapchain image");
 
@@ -271,6 +271,7 @@ void VulkanRenderer::drawFrame(
     submitInfo.signalSemaphoreCount = 1;
     submitInfo.pSignalSemaphores = signalSemaphores;
     vkQueueSubmit(graphicsQueue_, 1, &submitInfo, inFlightFences_[currentFrame_]);
+    ++submitCounter_;
 
     VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     presentInfo.waitSemaphoreCount = 1;
@@ -286,6 +287,7 @@ void VulkanRenderer::drawFrame(
     }
 
     currentFrame_ = (currentFrame_ + 1) % MAX_FRAMES_IN_FLIGHT;
+    return true;
 }
 
 }

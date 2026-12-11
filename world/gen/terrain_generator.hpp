@@ -15,7 +15,7 @@ public:
 
     int heightAt(float x, float z, const Climate& climate) const;
 
-    void getSurfaceBlocks(const Climate& climate, Biome biome, BlockType& top, BlockType& filler) const;
+    void getSurfaceBlocks(Biome biome, BlockType& top, BlockType& filler) const;
 
 private:
     NoiseLayer detailNoise_;

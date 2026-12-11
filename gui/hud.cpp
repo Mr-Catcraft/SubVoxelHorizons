@@ -129,16 +129,18 @@ std::string buildMetricsSignature(const DebugMetrics& m) {
     std::ostringstream oss;
     oss << m.visible << "|"
         << static_cast<int>(std::llround(m.fps)) << "|"
-        << std::fixed << std::setprecision(1) << m.frameMs << "|"
-        << m.width << "x" << m.height << "|"
-        << m.gpuName << "|" << m.cpuName << "|"
-        << std::setprecision(1) << m.processCpuPercent << "|"
-        << m.processRamMb << "|" << m.processVramMb << "|"
-        << std::setprecision(1) << m.camX << "," << m.camY << "," << m.camZ << "|"
-        << m.visibleChunks << "/" << m.totalChunks << "|"
-        << m.renderedQuads << "/" << m.totalWorldQuads << "|"
-        << m.renderedTriangles << "|" << m.drawCalls << "|"
-        << m.currentBiome;
+        << std::fixed << std::setprecision(1) << m.frameMs;
+    if (m.visible) {
+        oss << "|" << m.width << "x" << m.height
+            << "|" << m.gpuName << "|" << m.cpuName
+            << "|" << std::setprecision(1) << m.processCpuPercent
+            << "|" << m.processRamMb << "|" << m.processVramMb
+            << "|" << std::setprecision(1) << m.camX << "," << m.camY << "," << m.camZ
+            << "|" << m.visibleChunks << "/" << m.totalChunks
+            << "|" << m.renderedQuads << "/" << m.totalWorldQuads
+            << "|" << m.renderedTriangles << "|" << m.drawCalls
+            << "|" << m.currentBiome;
+    }
     return oss.str();
 }
 
@@ -523,11 +525,23 @@ void DebugHud::destroyPipelines() {
     }
 }
 
-void DebugHud::ensureStagingBuffer(VkDeviceSize requiredSize) {
-    if (stagingBuffer_ != VK_NULL_HANDLE && stagingSize_ >= requiredSize) {
+void DebugHud::ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex) {
+    if (stagingBuffer_[frameIndex] != VK_NULL_HANDLE && stagingSize_[frameIndex] >= requiredSize) {
         return;
     }
-    destroyStagingBuffer();
+
+    if (stagingMapped_[frameIndex] != nullptr && stagingMemory_[frameIndex] != VK_NULL_HANDLE) {
+        vkUnmapMemory(device_, stagingMemory_[frameIndex]);
+        stagingMapped_[frameIndex] = nullptr;
+    }
+    if (stagingBuffer_[frameIndex] != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, stagingBuffer_[frameIndex], nullptr);
+        stagingBuffer_[frameIndex] = VK_NULL_HANDLE;
+    }
+    if (stagingMemory_[frameIndex] != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, stagingMemory_[frameIndex], nullptr);
+        stagingMemory_[frameIndex] = VK_NULL_HANDLE;
+    }
 
     VkBufferCreateInfo bufInfo{};
     bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -535,12 +549,12 @@ void DebugHud::ensureStagingBuffer(VkDeviceSize requiredSize) {
     bufInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    if (vkCreateBuffer(device_, &bufInfo, nullptr, &stagingBuffer_) != VK_SUCCESS) {
+    if (vkCreateBuffer(device_, &bufInfo, nullptr, &stagingBuffer_[frameIndex]) != VK_SUCCESS) {
         throw std::runtime_error("Failed to create HUD staging buffer");
     }
 
     VkMemoryRequirements memReq{};
-    vkGetBufferMemoryRequirements(device_, stagingBuffer_, &memReq);
+    vkGetBufferMemoryRequirements(device_, stagingBuffer_[frameIndex], &memReq);
 
     VkMemoryAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
@@ -550,20 +564,23 @@ void DebugHud::ensureStagingBuffer(VkDeviceSize requiredSize) {
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
     );
 
-    if (vkAllocateMemory(device_, &allocInfo, nullptr, &stagingMemory_) != VK_SUCCESS) {
+    if (vkAllocateMemory(device_, &allocInfo, nullptr, &stagingMemory_[frameIndex]) != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate HUD staging memory");
     }
 
-    vkBindBufferMemory(device_, stagingBuffer_, stagingMemory_, 0);
-    if (vkMapMemory(device_, stagingMemory_, 0, memReq.size, 0, &stagingMapped_) != VK_SUCCESS) {
+    vkBindBufferMemory(device_, stagingBuffer_[frameIndex], stagingMemory_[frameIndex], 0);
+    if (vkMapMemory(device_, stagingMemory_[frameIndex], 0, memReq.size, 0, &stagingMapped_[frameIndex]) != VK_SUCCESS) {
         throw std::runtime_error("Failed to map HUD staging memory");
     }
-    stagingSize_ = memReq.size;
+    stagingSize_[frameIndex] = memReq.size;
 }
 
 void DebugHud::ensureTextImage(uint32_t w, uint32_t h) {
     if (textImage_ != VK_NULL_HANDLE && textWidth_ == w && textHeight_ == h) {
         return;
+    }
+    if (textImage_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
     }
     destroyTextImage();
 
@@ -655,19 +672,21 @@ void DebugHud::destroyTextImage() {
 }
 
 void DebugHud::destroyStagingBuffer() {
-    if (stagingMapped_ != nullptr && stagingMemory_ != VK_NULL_HANDLE) {
-        vkUnmapMemory(device_, stagingMemory_);
-        stagingMapped_ = nullptr;
+    for (int i = 0; i < 2; ++i) {
+        if (stagingMapped_[i] != nullptr && stagingMemory_[i] != VK_NULL_HANDLE) {
+            vkUnmapMemory(device_, stagingMemory_[i]);
+            stagingMapped_[i] = nullptr;
+        }
+        if (stagingBuffer_[i] != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device_, stagingBuffer_[i], nullptr);
+            stagingBuffer_[i] = VK_NULL_HANDLE;
+        }
+        if (stagingMemory_[i] != VK_NULL_HANDLE) {
+            vkFreeMemory(device_, stagingMemory_[i], nullptr);
+            stagingMemory_[i] = VK_NULL_HANDLE;
+        }
+        stagingSize_[i] = 0;
     }
-    if (stagingBuffer_ != VK_NULL_HANDLE) {
-        vkDestroyBuffer(device_, stagingBuffer_, nullptr);
-        stagingBuffer_ = VK_NULL_HANDLE;
-    }
-    if (stagingMemory_ != VK_NULL_HANDLE) {
-        vkFreeMemory(device_, stagingMemory_, nullptr);
-        stagingMemory_ = VK_NULL_HANDLE;
-    }
-    stagingSize_ = 0;
 }
 
 DebugHud::GlyphBitmap DebugHud::glyphForChar(char c) {
@@ -772,7 +791,7 @@ void DebugHud::drawString(
     }
 }
 
-void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
+void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) {
     if (extent_.width == 0 || extent_.height == 0) {
         return;
     }
@@ -782,6 +801,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
     const int pad = std::max(3, static_cast<int>(std::round(6.0f * uiScale_)));
 
     const std::vector<std::string> lines = buildHudLines(metrics);
+    cachedLines_ = lines;
 
     size_t maxChars = 0;
     for (const auto& s : lines) {
@@ -808,7 +828,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
 
     const VkDeviceSize regionPixels = static_cast<VkDeviceSize>(uw) * static_cast<VkDeviceSize>(uh);
     const VkDeviceSize regionBytes = regionPixels * sizeof(uint32_t);
-    ensureStagingBuffer(regionBytes);
+    ensureStagingBuffer(regionBytes, frameIndex);
 
     const uint32_t transparentCol = packColor(swapchainFormat_, 0, 0, 0, 0);
     std::vector<uint32_t> pixels(static_cast<size_t>(regionPixels), transparentCol);
@@ -822,7 +842,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
         drawString(pixels, uw, uh, pad, ty, scale, lines[i], col);
     }
 
-    std::memcpy(stagingMapped_, pixels.data(), static_cast<size_t>(regionBytes));
+    std::memcpy(stagingMapped_[frameIndex], pixels.data(), static_cast<size_t>(regionBytes));
 
     VkImageMemoryBarrier toDst{};
     toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -865,7 +885,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics) {
 
     vkCmdCopyBufferToImage(
         cmd,
-        stagingBuffer_,
+        stagingBuffer_[frameIndex],
         textImage_,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         1,
@@ -914,7 +934,7 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
     const int scale = 2;
     const int lineHeight = 8 * scale + 2;
     const int pad = 6;
-    const std::vector<std::string> lines = buildHudLines(metrics);
+    const std::vector<std::string> lines = cachedLines_.empty() ? buildHudLines(metrics) : cachedLines_;
 
     size_t maxChars = 0;
     for (const auto& s : lines) {

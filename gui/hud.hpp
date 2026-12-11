@@ -70,7 +70,7 @@ public:
     DebugHud& operator=(const DebugHud&) = delete;
 
     void onSwapchainRecreated(VkFormat format, VkExtent2D extent);
-    void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics);
+    void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex);
     void renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metrics);
 
 private:
@@ -112,19 +112,20 @@ private:
     uint32_t textHeight_ = 0;
     bool textLayoutReady_ = false;
 
-    VkBuffer stagingBuffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory stagingMemory_ = VK_NULL_HANDLE;
-    void* stagingMapped_ = nullptr;
-    VkDeviceSize stagingSize_ = 0;
+    VkBuffer stagingBuffer_[2]{};
+    VkDeviceMemory stagingMemory_[2]{};
+    void* stagingMapped_[2]{};
+    VkDeviceSize stagingSize_[2]{};
 
     std::string cachedSignature_;
+    std::vector<std::string> cachedLines_;
     int cachedBoxW_ = 0;
     int cachedBoxH_ = 0;
     float uiScale_ = 1.0f;
 
     void initPipelines();
     void destroyPipelines();
-    void ensureStagingBuffer(VkDeviceSize requiredSize);
+    void ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex);
     void destroyStagingBuffer();
     void ensureTextImage(uint32_t w, uint32_t h);
     void destroyTextImage();

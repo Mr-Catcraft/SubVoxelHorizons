@@ -189,8 +189,6 @@ int main() {
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 
-            const world::gen::Biome playerBiome = world.biomeAt(static_cast<int>(std::floor(camera.pos.x)), static_cast<int>(std::floor(camera.pos.z)));
-
             gui::DebugMetrics metrics{};
             metrics.visible = debugVisible;
             metrics.fps = currentFps;
@@ -206,10 +204,16 @@ int main() {
             metrics.camY = camera.pos.y;
             metrics.camZ = camera.pos.z;
 
-            metrics.currentBiome = world::gen::biomeName(playerBiome);
+            if (debugVisible) {
+                const world::gen::Biome playerBiome = world.biomeAt(
+                    static_cast<int>(std::floor(camera.pos.x)),
+                    static_cast<int>(std::floor(camera.pos.z)));
+                metrics.currentBiome = world::gen::biomeName(playerBiome);
+            }
 
-            renderer.drawFrame(viewProj, camera.pos, smoothedAngVel, world, metrics, highlight);
-            world.clearPendingUpdates();
+            if (renderer.drawFrame(viewProj, camera.pos, smoothedAngVel, world, metrics, highlight)) {
+                world.clearPendingUpdates();
+            }
         }
 
         renderer.waitIdle();

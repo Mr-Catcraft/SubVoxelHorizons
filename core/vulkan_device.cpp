@@ -58,6 +58,17 @@ void VulkanRenderer::pickPhysicalDevice() {
                 else if (counts & VK_SAMPLE_COUNT_2_BIT) msaaSamples_ = VK_SAMPLE_COUNT_2_BIT;
                 else                                     msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
 
+                uint32_t extCount = 0;
+                vkEnumerateDeviceExtensionProperties(dev, nullptr, &extCount, nullptr);
+                std::vector<VkExtensionProperties> exts(extCount);
+                vkEnumerateDeviceExtensionProperties(dev, nullptr, &extCount, exts.data());
+                for (const auto& e : exts) {
+                    if (std::string(e.extensionName) == VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME) {
+                        drawIndirectCountSupported_ = true;
+                        break;
+                    }
+                }
+
                 std::cout << "[Vulkan] GPU: " << gpuName_ << ", MSAA: " << static_cast<int>(msaaSamples_) << "x" << std::endl;
                 return;
             }
@@ -74,18 +85,34 @@ void VulkanRenderer::createLogicalDevice() {
     queueCreateInfo.queueCount = 1;
     queueCreateInfo.pQueuePriorities = &queuePriority;
 
-    const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    std::vector<const char*> deviceExtensions;
+    deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (drawIndirectCountSupported_) deviceExtensions.push_back(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
 
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.queueCreateInfoCount = 1;
     createInfo.pQueueCreateInfos = &queueCreateInfo;
-    createInfo.enabledExtensionCount = 1;
-    createInfo.ppEnabledExtensionNames = deviceExtensions;
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+    createInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
     if (vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_) != VK_SUCCESS)
         throw std::runtime_error("Failed to create VkDevice");
     vkGetDeviceQueue(device_, graphicsQueueFamily_, 0, &graphicsQueue_);
+
+    VkPhysicalDeviceProperties deviceProps{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &deviceProps);
+    bufferOffsetAlignment_ = static_cast<VkDeviceSize>(deviceProps.limits.minStorageBufferOffsetAlignment);
+
+    if (drawIndirectCountSupported_) {
+        vkCmdDrawIndirectCount_ = reinterpret_cast<PFN_vkCmdDrawIndirectCount>(
+            vkGetDeviceProcAddr(device_, "vkCmdDrawIndirectCountKHR"));
+    }
+    if (!vkCmdDrawIndirectCount_) {
+        vkCmdDrawIndirectCount_ = reinterpret_cast<PFN_vkCmdDrawIndirectCount>(
+            vkGetDeviceProcAddr(device_, "vkCmdDrawIndirectCount"));
+    }
+    drawIndirectCountSupported_ = (vkCmdDrawIndirectCount_ != nullptr);
 }
 
 uint32_t VulkanRenderer::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const {

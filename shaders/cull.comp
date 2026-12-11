@@ -34,6 +34,10 @@ layout(std430, set = 0, binding = 1) writeonly buffer DrawBuffer {
 
 layout(set = 0, binding = 2) uniform sampler2D hizTex;
 
+layout(std430, set = 0, binding = 3) buffer CountBuffer {
+    uint counts[];
+} countSSBO;
+
 void main() {
     uint idx = gl_GlobalInvocationID.x;
     uint totalChunks = uint(chunkSSBO.chunks.length());
@@ -124,17 +128,33 @@ void main() {
         }
     }
 
+    const uint cmdBase = uint(pc.hizParams.y + 0.5);
+    const uint countBase = uint(pc.hizParams.z + 0.5);
+    const bool compact = pc.hizParams.w > 0.5;
+
     DrawCommand solidCmd;
     solidCmd.vertexCount   = c.offsetCount.y * 6;
     solidCmd.instanceCount = (visible && c.offsetCount.y > 0u) ? 1u : 0u;
     solidCmd.firstVertex   = 0;
     solidCmd.firstInstance = idx;
-    drawSSBO.commands[idx] = solidCmd;
 
     DrawCommand waterCmd;
     waterCmd.vertexCount   = c.offsetCount.z * 6;
     waterCmd.instanceCount = (visible && c.offsetCount.z > 0u) ? 1u : 0u;
     waterCmd.firstVertex   = c.offsetCount.y * 6;
     waterCmd.firstInstance = idx;
-    drawSSBO.commands[idx + totalChunks] = waterCmd;
+
+    if (compact) {
+        if (solidCmd.instanceCount != 0u) {
+            const uint slot = atomicAdd(countSSBO.counts[countBase], 1u);
+            drawSSBO.commands[cmdBase + slot] = solidCmd;
+        }
+        if (waterCmd.instanceCount != 0u) {
+            const uint slot = atomicAdd(countSSBO.counts[countBase + 1u], 1u);
+            drawSSBO.commands[cmdBase + totalChunks + slot] = waterCmd;
+        }
+    } else {
+        drawSSBO.commands[cmdBase + idx] = solidCmd;
+        drawSSBO.commands[cmdBase + totalChunks + idx] = waterCmd;
+    }
 }
