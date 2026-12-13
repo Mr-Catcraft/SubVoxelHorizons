@@ -24,9 +24,19 @@ public:
     void setPauseMenuVisible(bool visible);
     bool isPauseMenuVisible() const;
 
+    template <typename T>
+    T* getLayer(UiLayer target) const {
+        return dynamic_cast<T*>(findLayer(target));
+    }
+
     void onSwapchainRecreated(VkFormat format, VkExtent2D extent);
     void updateTextures(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex);
     void render(VkCommandBuffer cmd, const DebugMetrics& metrics);
+
+    bool onMouseMove(float mx, float my);
+    bool onMouseDown(float mx, float my, int button);
+    bool onMouseUp(float mx, float my, int button);
+    bool onScroll(float mx, float my, float xOffset, float yOffset);
 
 private:
     std::vector<std::unique_ptr<IUiLayer>> layers_;

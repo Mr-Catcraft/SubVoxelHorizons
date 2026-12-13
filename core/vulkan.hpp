@@ -51,6 +51,10 @@ struct BloomPushConstants {
     glm::vec4 params;
 };
 
+struct UiBlurPushConstants {
+    glm::vec4 params;
+};
+
 struct MaterialTableUbo {
     glm::vec4 colors[64];
 };
@@ -132,6 +136,16 @@ private:
     VkSampler bloomSampler_ = VK_NULL_HANDLE;
     VkExtent2D bloomExtent_{};
     uint32_t bloomMipCount_ = 0;
+
+    VkImage blurSourceImage_ = VK_NULL_HANDLE;
+    VkDeviceMemory blurSourceMemory_ = VK_NULL_HANDLE;
+    VkImageView blurSourceView_ = VK_NULL_HANDLE;
+    VkSampler blurSampler_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout uiBlurDescLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool uiBlurDescPool_ = VK_NULL_HANDLE;
+    VkDescriptorSet uiBlurDescSet_ = VK_NULL_HANDLE;
+    VkPipelineLayout uiBlurPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline uiBlurPipeline_ = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout postDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool postDescPool_ = VK_NULL_HANDLE;
@@ -286,6 +300,9 @@ private:
     void createBloomResources();
     void destroyBloomResources();
     void updatePostDescriptors();
+    void createUiBlurPipeline();
+    void createUiBlurResources();
+    void destroyUiBlurResources();
     void createFramebuffers();
     void createCommandPoolAndBuffers();
     void createSyncObjects();

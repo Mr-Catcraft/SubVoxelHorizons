@@ -16,6 +16,11 @@ public:
     virtual void onSwapchainRecreated(VkFormat format, VkExtent2D extent) = 0;
     virtual void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) = 0;
     virtual void renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metrics) = 0;
+
+    virtual bool onMouseMove(float, float) { return false; }
+    virtual bool onMouseDown(float, float, int) { return false; }
+    virtual bool onMouseUp(float, float, int) { return false; }
+    virtual bool onScroll(float, float, float, float) { return false; }
 };
 
 }

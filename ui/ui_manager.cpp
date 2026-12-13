@@ -77,4 +77,40 @@ void UIManager::render(VkCommandBuffer cmd, const DebugMetrics& metrics) {
     }
 }
 
+bool UIManager::onMouseMove(float mx, float my) {
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        if (*it && (*it)->isVisible() && (*it)->onMouseMove(mx, my)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UIManager::onMouseDown(float mx, float my, int button) {
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        if (*it && (*it)->isVisible() && (*it)->onMouseDown(mx, my, button)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UIManager::onMouseUp(float mx, float my, int button) {
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        if (*it && (*it)->isVisible() && (*it)->onMouseUp(mx, my, button)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool UIManager::onScroll(float mx, float my, float xOffset, float yOffset) {
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        if (*it && (*it)->isVisible() && (*it)->onScroll(mx, my, xOffset, yOffset)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }

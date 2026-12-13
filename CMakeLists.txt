@@ -116,6 +116,8 @@ set(SHADER_FILES
     shaders/hud_bg.frag
     shaders/hud_text.vert
     shaders/hud_text.frag
+    shaders/ui_blur.vert
+    shaders/ui_blur.frag
 
     shaders/cull.comp
     shaders/hiz_build.comp

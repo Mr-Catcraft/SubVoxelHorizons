@@ -2,6 +2,7 @@
 #include "core/vulkan.hpp"
 #include "platform/system_info.hpp"
 #include "ui/screens/debug_f3_hud.hpp"
+#include "ui/screens/pause_menu.hpp"
 #include "ui/ui_types.hpp"
 #include "world/raycast.hpp"
 #include "world/world.hpp"
@@ -24,6 +25,7 @@ constexpr uint32_t INITIAL_WIDTH = 1280;
 constexpr uint32_t INITIAL_HEIGHT = 720;
 
 struct AppContext {
+    GLFWwindow* window = nullptr;
     core::VulkanRenderer* renderer = nullptr;
     app::Camera* camera = nullptr;
     bool* debugVisible = nullptr;
@@ -36,6 +38,16 @@ struct AppContext {
 
     glm::vec2 camAngularVel{0,0};
 };
+
+void setPauseState(AppContext* ctx, bool paused) {
+    if (!ctx || !ctx->window) return;
+    ctx->cursorCaptured = !paused;
+    ctx->hasLastCursor = false;
+    glfwSetInputMode(ctx->window, GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+    if (ctx->renderer) {
+        ctx->renderer->uiManager().setPauseMenuVisible(paused);
+    }
+}
 
 void framebufferResizeCallback(GLFWwindow* window, int width, int height) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
@@ -56,11 +68,8 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
         }
     }
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
-        ctx->cursorCaptured = false;
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        if (ctx->renderer) {
-            ctx->renderer->uiManager().setPauseMenuVisible(true);
-        }
+        const bool isPaused = ctx->renderer && ctx->renderer->uiManager().isPauseMenuVisible();
+        setPauseState(ctx, !isPaused);
     }
 }
 
@@ -68,16 +77,22 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
     if (!ctx) return;
 
-    if (!ctx->cursorCaptured && action == GLFW_PRESS) {
-        ctx->cursorCaptured = true;
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        ctx->hasLastCursor = false;
+    double mx = 0.0;
+    double my = 0.0;
+    glfwGetCursorPos(window, &mx, &my);
+
+    if (!ctx->cursorCaptured) {
         if (ctx->renderer) {
-            ctx->renderer->uiManager().setPauseMenuVisible(false);
+            if (action == GLFW_PRESS) {
+                ctx->renderer->uiManager().onMouseDown(static_cast<float>(mx), static_cast<float>(my), button);
+            } else if (action == GLFW_RELEASE) {
+                ctx->renderer->uiManager().onMouseUp(static_cast<float>(mx), static_cast<float>(my), button);
+            }
         }
         return;
     }
-    if (ctx->cursorCaptured && action == GLFW_PRESS) {
+
+    if (action == GLFW_PRESS) {
         if (button == GLFW_MOUSE_BUTTON_LEFT) ctx->breakRequested = true;
         if (button == GLFW_MOUSE_BUTTON_RIGHT) ctx->placeRequested = true;
     }
@@ -85,7 +100,16 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
 
 void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
-    if (!ctx || !ctx->camera || !ctx->cursorCaptured) return;
+    if (!ctx) return;
+
+    if (!ctx->cursorCaptured) {
+        if (ctx->renderer) {
+            ctx->renderer->uiManager().onMouseMove(static_cast<float>(xpos), static_cast<float>(ypos));
+        }
+        return;
+    }
+
+    if (!ctx->camera) return;
 
     if (!ctx->hasLastCursor) {
         ctx->lastX = xpos; ctx->lastY = ypos; ctx->hasLastCursor = true;
@@ -97,6 +121,21 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     ctx->lastY = ypos;
     ctx->camera->targetYaw += static_cast<float>(dx) * ctx->camera->sensitivity;
     ctx->camera->targetPitch = std::clamp(ctx->camera->targetPitch + static_cast<float>(dy) * ctx->camera->sensitivity, -89.0f, 89.0f);
+}
+
+void scrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
+    auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
+    if (!ctx || ctx->cursorCaptured || !ctx->renderer) return;
+
+    double mx = 0.0;
+    double my = 0.0;
+    glfwGetCursorPos(window, &mx, &my);
+    ctx->renderer->uiManager().onScroll(
+        static_cast<float>(mx),
+        static_cast<float>(my),
+        static_cast<float>(xoffset),
+        static_cast<float>(yoffset)
+    );
 }
 
 }
@@ -126,13 +165,25 @@ int main() {
 
         app::Camera camera;
         bool debugVisible = false;
-        AppContext ctx{&renderer, &camera, &debugVisible, true, false, 0.0, 0.0, false, false};
+        AppContext ctx{window, &renderer, &camera, &debugVisible, true, false, 0.0, 0.0, false, false};
+
+        if (auto* pauseMenu = renderer.uiManager().getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
+            pauseMenu->setOnResume([&ctx]() {
+                setPauseState(&ctx, false);
+            });
+            pauseMenu->setOnSettings([]() {
+            });
+            pauseMenu->setOnExit([window]() {
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+            });
+        }
 
         glfwSetWindowUserPointer(window, &ctx);
         glfwSetFramebufferSizeCallback(window, framebufferResizeCallback);
         glfwSetKeyCallback(window, keyCallback);
         glfwSetMouseButtonCallback(window, mouseButtonCallback);
         glfwSetCursorPosCallback(window, cursorPosCallback);
+        glfwSetScrollCallback(window, scrollCallback);
 
         double lastTime = glfwGetTime();
         double fpsAccumTime = 0.0;
@@ -162,7 +213,11 @@ int main() {
                 fpsFrames = 0;
             }
 
-            camera.update(window, dt);
+            if (ctx.cursorCaptured) {
+                camera.update(window, dt);
+            } else {
+                camera.velocity = glm::vec3(0.0f);
+            }
 
             const float yawDelta   = camera.yaw   - prevYaw;
             const float pitchDelta = camera.pitch - prevPitch;
@@ -174,7 +229,9 @@ int main() {
 
             world.update(camera.pos);
 
-            const world::RaycastResult hit = world::raycastWorld(world, camera.pos, camera.forward(), 8.0f);
+            const world::RaycastResult hit = ctx.cursorCaptured
+                ? world::raycastWorld(world, camera.pos, camera.forward(), 8.0f)
+                : world::RaycastResult{};
 
             if (ctx.breakRequested) {
                 ctx.breakRequested = false;

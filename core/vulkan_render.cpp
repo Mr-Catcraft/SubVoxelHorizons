@@ -1,8 +1,11 @@
 #include "core/vulkan.hpp"
+#include "ui/screens/pause_menu.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <fstream>
+#include <ios>
 #include <stdexcept>
 
 namespace core {
@@ -13,6 +16,238 @@ float computeSunShadeFactor() {
     const float dirLight = std::clamp(sunDir.y, 0.25f, 1.0f);
     return 0.85f + (1.15f - 0.85f) * dirLight;
 }
+
+void transitionImageLayoutCmd(
+    VkCommandBuffer cmd,
+    VkImage image,
+    VkImageLayout oldLayout,
+    VkImageLayout newLayout,
+    VkAccessFlags srcAccess,
+    VkAccessFlags dstAccess,
+    VkPipelineStageFlags srcStage,
+    VkPipelineStageFlags dstStage
+) {
+    VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    bar.oldLayout = oldLayout;
+    bar.newLayout = newLayout;
+    bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bar.image = image;
+    bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    bar.srcAccessMask = srcAccess;
+    bar.dstAccessMask = dstAccess;
+    vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &bar);
+}
+}
+
+void VulkanRenderer::createUiBlurPipeline() {
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    binding.descriptorCount = 1;
+    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+    VkDescriptorSetLayoutCreateInfo dsInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dsInfo.bindingCount = 1;
+    dsInfo.pBindings = &binding;
+    if (vkCreateDescriptorSetLayout(device_, &dsInfo, nullptr, &uiBlurDescLayout_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur descriptor set layout");
+    }
+
+    VkPushConstantRange push{};
+    push.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    push.offset = 0;
+    push.size = sizeof(UiBlurPushConstants);
+
+    VkPipelineLayoutCreateInfo pipeLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pipeLayoutInfo.setLayoutCount = 1;
+    pipeLayoutInfo.pSetLayouts = &uiBlurDescLayout_;
+    pipeLayoutInfo.pushConstantRangeCount = 1;
+    pipeLayoutInfo.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(device_, &pipeLayoutInfo, nullptr, &uiBlurPipelineLayout_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur pipeline layout");
+    }
+
+    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolInfo.maxSets = 1;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &poolSize;
+    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &uiBlurDescPool_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur descriptor pool");
+    }
+
+    VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocInfo.descriptorPool = uiBlurDescPool_;
+    allocInfo.descriptorSetCount = 1;
+    allocInfo.pSetLayouts = &uiBlurDescLayout_;
+    if (vkAllocateDescriptorSets(device_, &allocInfo, &uiBlurDescSet_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to allocate UI blur descriptor set");
+    }
+
+    VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    samplerInfo.magFilter = VK_FILTER_LINEAR;
+    samplerInfo.minFilter = VK_FILTER_LINEAR;
+    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (vkCreateSampler(device_, &samplerInfo, nullptr, &blurSampler_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur sampler");
+    }
+
+    std::ifstream vertFile(shaderDir_ + "/ui_blur.vert.spv", std::ios::ate | std::ios::binary);
+    std::ifstream fragFile(shaderDir_ + "/ui_blur.frag.spv", std::ios::ate | std::ios::binary);
+    if (!vertFile.is_open() || !fragFile.is_open()) {
+        throw std::runtime_error("Failed to open UI blur shaders");
+    }
+    std::vector<char> vertCode(static_cast<size_t>(vertFile.tellg()));
+    std::vector<char> fragCode(static_cast<size_t>(fragFile.tellg()));
+    vertFile.seekg(0);
+    vertFile.read(vertCode.data(), static_cast<std::streamsize>(vertCode.size()));
+    fragFile.seekg(0);
+    fragFile.read(fragCode.data(), static_cast<std::streamsize>(fragCode.size()));
+
+    VkShaderModule vertMod = createShaderModule(vertCode);
+    VkShaderModule fragMod = createShaderModule(fragCode);
+
+    VkPipelineShaderStageCreateInfo stages[2]{};
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vertMod;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fragMod;
+    stages[1].pName = "main";
+
+    VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+    VkPipelineViewportStateCreateInfo viewportState{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    viewportState.viewportCount = 1;
+    viewportState.scissorCount = 1;
+
+    std::array<VkDynamicState, 2> dynStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynState{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynState.dynamicStateCount = static_cast<uint32_t>(dynStates.size());
+    dynState.pDynamicStates = dynStates.data();
+
+    VkPipelineRasterizationStateCreateInfo rasterizer{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
+    VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineDepthStencilStateCreateInfo depthStencil{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    depthStencil.depthTestEnable = VK_FALSE;
+    depthStencil.depthWriteEnable = VK_FALSE;
+
+    VkPipelineColorBlendAttachmentState blendAttachment{};
+    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    blendAttachment.blendEnable = VK_FALSE;
+
+    VkPipelineColorBlendStateCreateInfo colorBlend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    colorBlend.attachmentCount = 1;
+    colorBlend.pAttachments = &blendAttachment;
+
+    VkGraphicsPipelineCreateInfo pipeInfo{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    pipeInfo.stageCount = 2;
+    pipeInfo.pStages = stages;
+    pipeInfo.pVertexInputState = &vertexInput;
+    pipeInfo.pInputAssemblyState = &inputAssembly;
+    pipeInfo.pViewportState = &viewportState;
+    pipeInfo.pRasterizationState = &rasterizer;
+    pipeInfo.pMultisampleState = &multisample;
+    pipeInfo.pDepthStencilState = &depthStencil;
+    pipeInfo.pColorBlendState = &colorBlend;
+    pipeInfo.pDynamicState = &dynState;
+    pipeInfo.layout = uiBlurPipelineLayout_;
+    pipeInfo.renderPass = hudRenderPass_;
+    pipeInfo.subpass = 0;
+
+    VkResult res = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeInfo, nullptr, &uiBlurPipeline_);
+    vkDestroyShaderModule(device_, fragMod, nullptr);
+    vkDestroyShaderModule(device_, vertMod, nullptr);
+    if (res != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur graphics pipeline");
+    }
+}
+
+void VulkanRenderer::createUiBlurResources() {
+    destroyUiBlurResources();
+    if (swapchainExtent_.width == 0 || swapchainExtent_.height == 0) return;
+
+    VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    imgInfo.imageType = VK_IMAGE_TYPE_2D;
+    imgInfo.extent.width = swapchainExtent_.width;
+    imgInfo.extent.height = swapchainExtent_.height;
+    imgInfo.extent.depth = 1;
+    imgInfo.mipLevels = 1;
+    imgInfo.arrayLayers = 1;
+    imgInfo.format = swapchainFormat_;
+    imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    if (vkCreateImage(device_, &imgInfo, nullptr, &blurSourceImage_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur source image");
+    }
+
+    VkMemoryRequirements memReq{};
+    vkGetImageMemoryRequirements(device_, blurSourceImage_, &memReq);
+
+    VkMemoryAllocateInfo allocInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocInfo.allocationSize = memReq.size;
+    allocInfo.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (vkAllocateMemory(device_, &allocInfo, nullptr, &blurSourceMemory_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to allocate UI blur source image memory");
+    }
+    vkBindImageMemory(device_, blurSourceImage_, blurSourceMemory_, 0);
+
+    VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    viewInfo.image = blurSourceImage_;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = swapchainFormat_;
+    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(device_, &viewInfo, nullptr, &blurSourceView_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create UI blur source image view");
+    }
+
+    VkDescriptorImageInfo descImg{};
+    descImg.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    descImg.imageView = blurSourceView_;
+    descImg.sampler = blurSampler_;
+
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = uiBlurDescSet_;
+    write.dstBinding = 0;
+    write.dstArrayElement = 0;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.descriptorCount = 1;
+    write.pImageInfo = &descImg;
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+}
+
+void VulkanRenderer::destroyUiBlurResources() {
+    if (blurSourceView_ != VK_NULL_HANDLE) {
+        vkDestroyImageView(device_, blurSourceView_, nullptr);
+        blurSourceView_ = VK_NULL_HANDLE;
+    }
+    if (blurSourceImage_ != VK_NULL_HANDLE) {
+        vkDestroyImage(device_, blurSourceImage_, nullptr);
+        blurSourceImage_ = VK_NULL_HANDLE;
+    }
+    if (blurSourceMemory_ != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, blurSourceMemory_, nullptr);
+        blurSourceMemory_ = VK_NULL_HANDLE;
+    }
 }
 
 void VulkanRenderer::recordBloom(VkCommandBuffer cmd) {
@@ -126,6 +361,10 @@ void VulkanRenderer::recordCommandBuffer(
     if (now - lastHudUpdateTime_ >= 0.1) {
         uiManager_.updateTextures(cmd, metrics, currentFrame_);
         lastHudUpdateTime_ = now;
+    } else if (auto* pause = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
+        if (pause->isVisible()) {
+            pause->updateTexture(cmd, metrics, currentFrame_);
+        }
     }
 
     applyChunkUpdates(cmd, updates);
@@ -280,6 +519,69 @@ void VulkanRenderer::recordCommandBuffer(
     recordBloom(cmd);
     recordPost(cmd, imageIndex);
 
+    auto* pauseMenu = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu);
+    const bool pauseVisible = pauseMenu && pauseMenu->isVisible();
+
+    if (pauseVisible && blurSourceImage_ != VK_NULL_HANDLE) {
+        transitionImageLayoutCmd(
+            cmd,
+            swapchainImages_[imageIndex],
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+        transitionImageLayoutCmd(
+            cmd,
+            blurSourceImage_,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+
+        VkImageCopy copyRegion{};
+        copyRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copyRegion.srcOffset = {0, 0, 0};
+        copyRegion.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copyRegion.dstOffset = {0, 0, 0};
+        copyRegion.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
+        vkCmdCopyImage(
+            cmd,
+            swapchainImages_[imageIndex],
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            blurSourceImage_,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1,
+            &copyRegion
+        );
+
+        transitionImageLayoutCmd(
+            cmd,
+            blurSourceImage_,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+        );
+        transitionImageLayoutCmd(
+            cmd,
+            swapchainImages_[imageIndex],
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_READ_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+        );
+    }
+
     VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     hudRp.renderPass = hudRenderPass_;
     hudRp.framebuffer = hudFramebuffers_[imageIndex];
@@ -291,7 +593,28 @@ void VulkanRenderer::recordCommandBuffer(
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
-    uiManager_.render(cmd, metrics);
+    if (auto* debugHud = uiManager_.getLayer<ui::DebugHud>(ui::UiLayer::DebugF3)) {
+        if (debugHud->isVisible()) {
+            debugHud->renderInRenderPass(cmd, metrics);
+        }
+    }
+
+    if (pauseVisible && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
+        UiBlurPushConstants blurPc{};
+        blurPc.params = glm::vec4(
+            1.0f / static_cast<float>(std::max(1u, swapchainExtent_.width)),
+            1.0f / static_cast<float>(std::max(1u, swapchainExtent_.height)),
+            3.2f,
+            0.35f
+        );
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, uiBlurPipeline_);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, uiBlurPipelineLayout_, 0, 1, &uiBlurDescSet_, 0, nullptr);
+        vkCmdPushConstants(cmd, uiBlurPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(blurPc), &blurPc);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+
+        pauseMenu->renderInRenderPass(cmd, metrics);
+    }
+
     vkCmdEndRenderPass(cmd);
 
     prevViewProj_ = viewProj;
@@ -315,6 +638,7 @@ bool VulkanRenderer::drawFrame(
         static_cast<uint32_t>(fbH) != swapchainExtent_.height)) {
         framebufferResized_ = false;
         recreateSwapchain();
+        createUiBlurResources();
     }
 
     vkWaitForFences(device_, 1, &inFlightFences_[currentFrame_], VK_TRUE, UINT64_MAX);
@@ -322,7 +646,11 @@ bool VulkanRenderer::drawFrame(
     uint32_t imageIndex;
     VkResult acquireRes = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, imageAvailableSemaphores_[currentFrame_], VK_NULL_HANDLE, &imageIndex);
 
-    if (acquireRes == VK_ERROR_OUT_OF_DATE_KHR) { recreateSwapchain(); return false; }
+    if (acquireRes == VK_ERROR_OUT_OF_DATE_KHR) {
+        recreateSwapchain();
+        createUiBlurResources();
+        return false;
+    }
     if (acquireRes != VK_SUCCESS && acquireRes != VK_SUBOPTIMAL_KHR)
         throw std::runtime_error("Failed to acquire Swapchain image");
 
@@ -365,6 +693,7 @@ bool VulkanRenderer::drawFrame(
     if (presentRes == VK_ERROR_OUT_OF_DATE_KHR || presentRes == VK_SUBOPTIMAL_KHR || framebufferResized_) {
         framebufferResized_ = false;
         recreateSwapchain();
+        createUiBlurResources();
     }
 
     currentFrame_ = (currentFrame_ + 1) % MAX_FRAMES_IN_FLIGHT;

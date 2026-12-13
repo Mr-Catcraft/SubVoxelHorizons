@@ -25,6 +25,13 @@ VulkanRenderer::~VulkanRenderer() {
 
     cleanupSwapchain();
 
+    destroyUiBlurResources();
+    if (uiBlurPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, uiBlurPipeline_, nullptr);
+    if (uiBlurPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, uiBlurPipelineLayout_, nullptr);
+    if (uiBlurDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, uiBlurDescPool_, nullptr);
+    if (uiBlurDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, uiBlurDescLayout_, nullptr);
+    if (blurSampler_ != VK_NULL_HANDLE) vkDestroySampler(device_, blurSampler_, nullptr);
+
     destroyHiZResources();
 
     if (hizBuildPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, hizBuildPipeline_, nullptr);
@@ -88,8 +95,10 @@ void VulkanRenderer::initVulkan() {
     createMsaaColorResources();
     createDepthResources();
     createRenderPass();
+    createUiBlurPipeline();
+    createUiBlurResources();
     uiManager_.addLayer(std::make_unique<ui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, hudRenderPass_, shaderDir_));
-    uiManager_.addLayer(std::make_unique<ui::PauseMenu>());
+    uiManager_.addLayer(std::make_unique<ui::PauseMenu>(physicalDevice_, device_, hudRenderPass_, shaderDir_));
     uiManager_.onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
     createWorldDescriptorsAndPipeline();
     createComputeDescriptorsAndPipeline();
