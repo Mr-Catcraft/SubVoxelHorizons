@@ -117,14 +117,14 @@ void VulkanRenderer::recordHiZBuild(VkCommandBuffer cmd) {
 void VulkanRenderer::recordCommandBuffer(
     VkCommandBuffer cmd, uint32_t imageIndex, const glm::mat4& viewProj,
     const glm::vec3& camPos, const glm::vec2& camAngularVel, const glm::vec4& highlightBlock,
-    const std::vector<world::ChunkMeshUpdate>& updates, gui::DebugMetrics& metrics)
+    const std::vector<world::ChunkMeshUpdate>& updates, ui::DebugMetrics& metrics)
 {
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(cmd, &beginInfo);
 
     const double now = glfwGetTime();
-    if (hud_ && now - lastHudUpdateTime_ >= 0.1) {
-        hud_->updateTexture(cmd, metrics, currentFrame_);
+    if (now - lastHudUpdateTime_ >= 0.1) {
+        uiManager_.updateTextures(cmd, metrics, currentFrame_);
         lastHudUpdateTime_ = now;
     }
 
@@ -291,7 +291,7 @@ void VulkanRenderer::recordCommandBuffer(
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
-    if (hud_) hud_->renderInRenderPass(cmd, metrics);
+    uiManager_.render(cmd, metrics);
     vkCmdEndRenderPass(cmd);
 
     prevViewProj_ = viewProj;
@@ -303,7 +303,7 @@ void VulkanRenderer::recordCommandBuffer(
 bool VulkanRenderer::drawFrame(
     const glm::mat4& viewProj, const glm::vec3& camPos,
     const glm::vec2& camAngularVel,
-    const world::World& world, gui::DebugMetrics& metrics, const glm::vec4& highlightBlock)
+    const world::World& world, ui::DebugMetrics& metrics, const glm::vec4& highlightBlock)
 {
     ++frameCounter_;
     collectRetiredBuffers(false);

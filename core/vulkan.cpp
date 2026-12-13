@@ -1,4 +1,6 @@
 #include "core/vulkan.hpp"
+#include "ui/screens/debug_f3_hud.hpp"
+#include "ui/screens/pause_menu.hpp"
 
 #include <iostream>
 #include <memory>
@@ -12,7 +14,7 @@ VulkanRenderer::VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t heig
 
 VulkanRenderer::~VulkanRenderer() {
     waitIdle();
-    hud_.reset();
+    uiManager_.clear();
     destroyAllWorldBuffers();
 
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -86,8 +88,9 @@ void VulkanRenderer::initVulkan() {
     createMsaaColorResources();
     createDepthResources();
     createRenderPass();
-    hud_ = std::make_unique<gui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, hudRenderPass_, shaderDir_);
-    hud_->onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
+    uiManager_.addLayer(std::make_unique<ui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, hudRenderPass_, shaderDir_));
+    uiManager_.addLayer(std::make_unique<ui::PauseMenu>());
+    uiManager_.onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
     createWorldDescriptorsAndPipeline();
     createComputeDescriptorsAndPipeline();
     createCommandPoolAndBuffers();
@@ -111,5 +114,6 @@ void VulkanRenderer::waitIdle() { if (device_ != VK_NULL_HANDLE) vkDeviceWaitIdl
 void VulkanRenderer::onResize(uint32_t width, uint32_t height) { width_ = width; height_ = height; framebufferResized_ = true; }
 std::string VulkanRenderer::gpuName() const { return gpuName_; }
 VkExtent2D VulkanRenderer::swapchainExtent() const { return swapchainExtent_; }
+ui::UIManager& VulkanRenderer::uiManager() { return uiManager_; }
 
 }

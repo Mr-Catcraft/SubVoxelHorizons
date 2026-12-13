@@ -1,7 +1,8 @@
 #include "app/camera.hpp"
 #include "core/vulkan.hpp"
-#include "gui/hud.hpp"
 #include "platform/system_info.hpp"
+#include "ui/screens/debug_f3_hud.hpp"
+#include "ui/ui_types.hpp"
 #include "world/raycast.hpp"
 #include "world/world.hpp"
 #include "world/gen/biome_dump.hpp"
@@ -47,11 +48,19 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
     if (!ctx) return;
     if (key == GLFW_KEY_F3 && action == GLFW_PRESS) {
-        if (ctx->debugVisible) *ctx->debugVisible = !(*ctx->debugVisible);
+        if (ctx->debugVisible) {
+            *ctx->debugVisible = !(*ctx->debugVisible);
+            if (ctx->renderer) {
+                ctx->renderer->uiManager().setDebugVisible(*ctx->debugVisible);
+            }
+        }
     }
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
         ctx->cursorCaptured = false;
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        if (ctx->renderer) {
+            ctx->renderer->uiManager().setPauseMenuVisible(true);
+        }
     }
 }
 
@@ -63,6 +72,9 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
         ctx->cursorCaptured = true;
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
         ctx->hasLastCursor = false;
+        if (ctx->renderer) {
+            ctx->renderer->uiManager().setPauseMenuVisible(false);
+        }
         return;
     }
     if (ctx->cursorCaptured && action == GLFW_PRESS) {
@@ -108,7 +120,7 @@ int main() {
         core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, platform::getShaderDirectory());
         renderer.uploadWorldQuads(world);
 
-        gui::ProcessMonitor procMon;
+        ui::ProcessMonitor procMon;
         const std::string cpuName = platform::queryCpuName();
         const std::string gpuName = renderer.gpuName();
 
@@ -189,7 +201,7 @@ int main() {
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 
-            gui::DebugMetrics metrics{};
+            ui::DebugMetrics metrics{};
             metrics.visible = debugVisible;
             metrics.fps = currentFps;
             metrics.frameMs = currentFrameMs;

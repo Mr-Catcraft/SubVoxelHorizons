@@ -1,4 +1,4 @@
-#include "gui/hud.hpp"
+#include "ui/screens/debug_f3_hud.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -22,7 +22,7 @@
 #include <stdexcept>
 #include <thread>
 
-namespace gui {
+namespace ui {
 
 namespace {
 
@@ -931,9 +931,9 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
         return;
     }
 
-    const int scale = 2;
-    const int lineHeight = 8 * scale + 2;
-    const int pad = 6;
+    const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
+    const int lineHeight = 8 * scale + std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
+    const int pad = std::max(3, static_cast<int>(std::round(6.0f * uiScale_)));
     const std::vector<std::string> lines = cachedLines_.empty() ? buildHudLines(metrics) : cachedLines_;
 
     size_t maxChars = 0;
@@ -941,8 +941,8 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
         maxChars = std::max(maxChars, s.size());
     }
 
-    const int boxX = 10;
-    const int boxY = 10;
+    const int boxX = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
+    const int boxY = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
     const int boxW = static_cast<int>(maxChars) * 8 * scale + pad * 2;
     const int boxH = static_cast<int>(lines.size()) * lineHeight + pad * 2 - 2;
 

@@ -1,7 +1,9 @@
 #pragma once
 
 #define GLFW_INCLUDE_VULKAN
-#include "gui/hud.hpp"
+#include "ui/screens/debug_f3_hud.hpp"
+#include "ui/ui_manager.hpp"
+#include "ui/ui_types.hpp"
 #include "world/world.hpp"
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -67,13 +69,14 @@ public:
         const glm::vec3& camPos,
         const glm::vec2& camAngularVel,
         const world::World& world,
-        gui::DebugMetrics& metrics,
+        ui::DebugMetrics& metrics,
         const glm::vec4& highlightBlock
     );
     void waitIdle();
     void onResize(uint32_t width, uint32_t height);
     std::string gpuName() const;
     VkExtent2D swapchainExtent() const;
+    ui::UIManager& uiManager();
 
 private:
     struct RetiredBuffer {
@@ -252,7 +255,7 @@ private:
     bool hasPrevViewProj_ = false;
     double lastHudUpdateTime_ = 0.0;
 
-    std::unique_ptr<gui::DebugHud> hud_;
+    ui::UIManager uiManager_;
 
     static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
     std::vector<VkSemaphore> imageAvailableSemaphores_;
@@ -320,7 +323,7 @@ private:
         const glm::vec2& camAngularVel,
         const glm::vec4& highlightBlock,
         const std::vector<world::ChunkMeshUpdate>& updates,
-        gui::DebugMetrics& metrics
+        ui::DebugMetrics& metrics
     );
 };
 

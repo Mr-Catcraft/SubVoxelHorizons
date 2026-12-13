@@ -67,7 +67,7 @@ void VulkanRenderer::createSwapchain() {
     swapchainImages_.resize(imageCount);
     vkGetSwapchainImagesKHR(device_, swapchain_, &imageCount, swapchainImages_.data());
 
-    if (hud_) hud_->onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
+    uiManager_.onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
 }
 
 void VulkanRenderer::createImageViews() {

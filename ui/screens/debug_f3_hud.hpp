@@ -1,38 +1,15 @@
 #pragma once
 
+#include "ui/ui_layer.hpp"
+#include "ui/ui_types.hpp"
+
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-namespace gui {
-
-struct DebugMetrics {
-    bool visible = false;
-    double fps = 0.0;
-    double frameMs = 0.0;
-    uint32_t width = 0;
-    uint32_t height = 0;
-    std::string gpuName;
-    std::string cpuName;
-    double processCpuPercent = 0.0;
-    uint64_t processRamMb = 0;
-    uint64_t processVramMb = 0;
-    float camX = 0.0f;
-    float camY = 0.0f;
-    float camZ = 0.0f;
-
-    uint32_t visibleChunks = 0;
-    uint32_t totalChunks = 0;
-    uint32_t renderedQuads = 0;
-    uint32_t totalWorldQuads = 0;
-    uint32_t renderedTriangles = 0;
-    uint32_t renderedVertices = 0;
-    uint32_t drawCalls = 0;
-    std::string stageName = "IDLE";
-    std::string currentBiome = "Unknown";
-};
+namespace ui {
 
 class ProcessMonitor {
 public:
@@ -54,7 +31,7 @@ private:
     uint32_t cpuCores_ = 1;
 };
 
-class DebugHud {
+class DebugHud final : public IUiLayer {
 public:
     DebugHud(
         VkPhysicalDevice physicalDevice,
@@ -64,14 +41,18 @@ public:
         VkRenderPass renderPass,
         const std::string& shaderDir
     );
-    ~DebugHud();
+    ~DebugHud() override;
 
     DebugHud(const DebugHud&) = delete;
     DebugHud& operator=(const DebugHud&) = delete;
 
-    void onSwapchainRecreated(VkFormat format, VkExtent2D extent);
-    void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex);
-    void renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metrics);
+    UiLayer layer() const override { return UiLayer::DebugF3; }
+    bool isVisible() const override { return visible_; }
+    void setVisible(bool visible) override { visible_ = visible; }
+
+    void onSwapchainRecreated(VkFormat format, VkExtent2D extent) override;
+    void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) override;
+    void renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metrics) override;
 
 private:
     struct GlyphBitmap {
@@ -83,6 +64,8 @@ private:
         float rectMaxNdc[2];
         float bgColor[4];
     };
+
+    bool visible_ = false;
 
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
@@ -131,7 +114,6 @@ private:
     void destroyTextImage();
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
-    VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
 
     static GlyphBitmap glyphForChar(char c);
     static void drawChar(
