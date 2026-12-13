@@ -4,6 +4,7 @@
 #include "ui/ui_layer.hpp"
 #include "ui/widgets/button.hpp"
 #include "ui/widgets/widget.hpp"
+#include "ui/font_renderer.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -32,6 +33,8 @@ public:
     UiLayer layer() const override { return UiLayer::SettingsMenu; }
     bool isVisible() const override { return visible_; }
     void setVisible(bool visible) override;
+    void update(float dt) override;
+    bool wantsFrame() const override { return visible_ || currentAlpha_ > 0.02f; }
 
     void setOnBack(std::function<void()> cb) { onBack_ = std::move(cb); }
     void setOnApplyGraphics(std::function<void(bool msaaChanged)> cb) { onApplyGraphics_ = std::move(cb); }
@@ -48,10 +51,7 @@ public:
     bool onScroll(float mx, float my, float xOffset, float yOffset) override;
 
 private:
-    enum class TabId {
-        Graphics = 0,
-        Controls = 1
-    };
+    enum class TabId { Graphics = 0, Controls = 1 };
 
     enum class RowKind {
         CategoryHeader,
@@ -71,22 +71,22 @@ private:
         bool hovered = false;
         bool pressed = false;
         bool dragging = false;
-
-        // For CategoryHeader
         int groupIndex = -1;
-
-        // For KeyRebind
         app::ActionId action = app::ActionId::MoveForward;
+        bool interactive = true;
+    };
+
+    struct RowAnim {
+        float hoverT = 0.0f;
+        float pressT = 0.0f;
+        float focusT = 0.0f;
+        float valueT = 0.0f;
     };
 
     struct CategoryState {
         TabId tab = TabId::Graphics;
         std::string title;
         bool expanded = true;
-    };
-
-    struct GlyphBitmap {
-        uint8_t rows[8]{};
     };
 
     struct RectPushConstants {
@@ -102,6 +102,7 @@ private:
 
     bool visible_ = false;
     bool dirty_ = true;
+    float currentAlpha_ = 0.0f;
 
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
@@ -144,10 +145,19 @@ private:
 
     std::vector<CategoryState> categories_;
     std::vector<RowItem> rows_;
+    std::vector<RowAnim> rowAnims_;
     float scrollY_ = 0.0f;
     float maxScrollY_ = 0.0f;
 
+    std::vector<float> tabHoverAnim_;
+    float backHoverAnim_ = 0.0f;
+
+    int focusedRow_ = -1;
+
     std::optional<app::ActionId> listeningAction_;
+    float globalTime_ = 0.0f;
+    float rebindStartTime_ = 0.0f;
+    int lastRebindTickSec_ = -1;
 
     std::function<void()> onBack_;
     std::function<void(bool msaaChanged)> onApplyGraphics_;
@@ -161,6 +171,11 @@ private:
     void cycleMsaa();
     std::string rowValueText(const RowItem& row) const;
 
+    void moveFocus(int dir);
+    void scrollToFocused();
+    void activateFocused();
+    void adjustFocusedSlider(int dir);
+
     void initPipelines();
     void destroyPipelines();
     void ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex);
@@ -169,30 +184,6 @@ private:
     void destroyTextImage();
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
-
-    static GlyphBitmap glyphForCodepoint(uint32_t cp);
-    static std::vector<uint32_t> decodeUtf8(const std::string& text);
-    static void drawChar(
-        std::vector<uint32_t>& pixels,
-        uint32_t imgW,
-        uint32_t imgH,
-        int x,
-        int y,
-        int scale,
-        uint32_t cp,
-        uint32_t fgColor
-    );
-    static void drawString(
-        std::vector<uint32_t>& pixels,
-        uint32_t imgW,
-        uint32_t imgH,
-        int x,
-        int y,
-        int scale,
-        const std::string& text,
-        uint32_t fgColor
-    );
-    static int measureStringWidth(const std::string& text, int scale);
 };
 
 }

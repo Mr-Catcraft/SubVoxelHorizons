@@ -32,6 +32,7 @@ public:
         return dynamic_cast<T*>(findLayer(target));
     }
 
+    void update(float dt);
     void onSwapchainRecreated(VkFormat format, VkExtent2D extent);
     void updateTextures(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex);
     void render(VkCommandBuffer cmd, const DebugMetrics& metrics);

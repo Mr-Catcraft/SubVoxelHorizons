@@ -47,15 +47,15 @@ struct GameSettings {
 
 inline std::string actionLabel(ActionId id) {
     switch (id) {
-        case ActionId::MoveForward: return "Вперёд";
-        case ActionId::MoveBackward: return "Назад";
-        case ActionId::MoveLeft: return "Влево";
-        case ActionId::MoveRight: return "Вправо";
-        case ActionId::Jump: return "Прыжок";
-        case ActionId::Sprint: return "Ускорение";
-        case ActionId::BreakBlock: return "Сломать блок";
-        case ActionId::PlaceBlock: return "Поставить блок";
-        case ActionId::ToggleDebugF3: return "Отладка F3";
+        case ActionId::MoveForward: return "ВПЕРЁД";
+        case ActionId::MoveBackward: return "НАЗАД";
+        case ActionId::MoveLeft: return "ВЛЕВО";
+        case ActionId::MoveRight: return "ВПРАВО";
+        case ActionId::Jump: return "ПРЫЖОК";
+        case ActionId::Sprint: return "УСКОРЕНИЕ";
+        case ActionId::BreakBlock: return "СЛОМАТЬ БЛОК";
+        case ActionId::PlaceBlock: return "ПОСТАВИТЬ БЛОК";
+        case ActionId::ToggleDebugF3: return "ОТЛАДКА F3";
         case ActionId::Count:
         default: return "";
     }
@@ -80,12 +80,12 @@ inline std::string bindingLabel(const KeyBinding& b) {
     }
     switch (b.code) {
         case GLFW_KEY_SPACE: return "ПРОБЕЛ";
-        case GLFW_KEY_LEFT_SHIFT: return "Л.SHIFT";
-        case GLFW_KEY_RIGHT_SHIFT: return "П.SHIFT";
-        case GLFW_KEY_LEFT_CONTROL: return "Л.CTRL";
-        case GLFW_KEY_RIGHT_CONTROL: return "П.CTRL";
-        case GLFW_KEY_LEFT_ALT: return "Л.ALT";
-        case GLFW_KEY_RIGHT_ALT: return "П.ALT";
+        case GLFW_KEY_LEFT_SHIFT: return "L-SHIFT";
+        case GLFW_KEY_RIGHT_SHIFT: return "R-SHIFT";
+        case GLFW_KEY_LEFT_CONTROL: return "L-CTRL";
+        case GLFW_KEY_RIGHT_CONTROL: return "R-CTRL";
+        case GLFW_KEY_LEFT_ALT: return "L-ALT";
+        case GLFW_KEY_RIGHT_ALT: return "R-ALT";
         case GLFW_KEY_TAB: return "TAB";
         case GLFW_KEY_ENTER: return "ENTER";
         case GLFW_KEY_BACKSPACE: return "BACKSPACE";
@@ -93,6 +93,7 @@ inline std::string bindingLabel(const KeyBinding& b) {
         case GLFW_KEY_DOWN: return "ВНИЗ";
         case GLFW_KEY_LEFT: return "ВЛЕВО";
         case GLFW_KEY_RIGHT: return "ВПРАВО";
+        case GLFW_KEY_ESCAPE: return "ESC";
         default: break;
     }
     const int scancode = glfwGetKeyScancode(b.code);

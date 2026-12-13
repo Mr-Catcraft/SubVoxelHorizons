@@ -1,8 +1,9 @@
 #include "ui/screens/pause_menu.hpp"
+#include "ui/font_renderer.hpp"
 
+#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -72,13 +73,30 @@ PauseMenu::~PauseMenu() {
 void PauseMenu::setVisible(bool visible) {
     if (visible_ != visible) {
         visible_ = visible;
-        if (!visible_) {
+        if (visible_) {
+            focusedButton_ = 0;
+        } else {
             for (auto& b : buttons_) {
                 b.hovered = false;
                 b.pressed = false;
             }
         }
         dirty_ = true;
+    }
+}
+
+void PauseMenu::update(float dt) {
+    if (extent_.width == 0 || extent_.height == 0) return;
+
+    const float targetA = visible_ ? 1.0f : 0.0f;
+    const float k = std::min(1.0f, 14.0f * dt);
+    currentAlpha_ += (targetA - currentAlpha_) * k;
+    if (std::abs(currentAlpha_ - targetA) < 0.002f) currentAlpha_ = targetA;
+
+    for (size_t i = 0; i < buttons_.size(); ++i) {
+        const bool isFocused = (focusedButton_ == static_cast<int>(i));
+        const float th = (buttons_[i].hovered || isFocused) ? 1.0f : 0.0f;
+        buttonHoverAnim_[i] += (th - buttonHoverAnim_[i]) * std::min(1.0f, 18.0f * dt);
     }
 }
 
@@ -108,6 +126,44 @@ void PauseMenu::layoutWidgets() {
         buttons_[i].bounds.w = btnW;
         buttons_[i].bounds.h = btnH;
     }
+}
+
+void PauseMenu::moveFocus(int dir) {
+    int n = static_cast<int>(buttons_.size());
+    if (n == 0) return;
+    focusedButton_ += dir;
+    if (focusedButton_ < 0) focusedButton_ = n - 1;
+    if (focusedButton_ >= n) focusedButton_ = 0;
+    dirty_ = true;
+}
+
+void PauseMenu::activateFocused() {
+    if (focusedButton_ == 0 && onResume_) onResume_();
+    else if (focusedButton_ == 1 && onSettings_) onSettings_();
+    else if (focusedButton_ == 2 && onExit_) onExit_();
+}
+
+bool PauseMenu::onKeyDown(int key, int) {
+    if (!visible_) return false;
+
+    if (key == GLFW_KEY_ESCAPE) {
+        if (onResume_) onResume_();
+        return true;
+    }
+    if (key == GLFW_KEY_UP || key == GLFW_KEY_W) {
+        moveFocus(-1);
+        return true;
+    }
+    if (key == GLFW_KEY_DOWN || key == GLFW_KEY_S) {
+        moveFocus(1);
+        return true;
+    }
+    if (key == GLFW_KEY_ENTER || key == GLFW_KEY_SPACE) {
+        activateFocused();
+        return true;
+    }
+
+    return true;
 }
 
 void PauseMenu::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
@@ -545,126 +601,6 @@ void PauseMenu::destroyTextImage() {
     textLayoutReady_ = false;
 }
 
-std::vector<uint32_t> PauseMenu::decodeUtf8(const std::string& text) {
-    std::vector<uint32_t> cps;
-    size_t i = 0;
-    while (i < text.size()) {
-        const unsigned char c0 = static_cast<unsigned char>(text[i]);
-        if (c0 < 0x80) {
-            cps.push_back(c0);
-            i += 1;
-        } else if ((c0 & 0xE0) == 0xC0 && i + 1 < text.size()) {
-            const unsigned char c1 = static_cast<unsigned char>(text[i + 1]);
-            cps.push_back(((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu));
-            i += 2;
-        } else if ((c0 & 0xF0) == 0xE0 && i + 2 < text.size()) {
-            const unsigned char c1 = static_cast<unsigned char>(text[i + 1]);
-            const unsigned char c2 = static_cast<unsigned char>(text[i + 2]);
-            cps.push_back(((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu));
-            i += 3;
-        } else {
-            cps.push_back(U'?');
-            i += 1;
-        }
-    }
-    return cps;
-}
-
-PauseMenu::GlyphBitmap PauseMenu::glyphForCodepoint(uint32_t cp) {
-    if (cp >= U'a' && cp <= U'z') cp = cp - U'a' + U'A';
-    if (cp >= U'а' && cp <= U'я') cp = cp - U'а' + U'А';
-    if (cp == U'ё') cp = U'Ё';
-
-    switch (cp) {
-        case U'А': return {{0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00}};
-        case U'Б': return {{0x7E, 0x60, 0x60, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case U'В': return {{0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case U'Г': return {{0x7E, 0x66, 0x60, 0x60, 0x60, 0x60, 0x60, 0x00}};
-        case U'Д': return {{0x1E, 0x36, 0x36, 0x36, 0x7F, 0x63, 0x63, 0x00}};
-        case U'Е':
-        case U'Ё': return {{0x7E, 0x60, 0x60, 0x78, 0x60, 0x60, 0x7E, 0x00}};
-        case U'Ж': return {{0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00}};
-        case U'З': return {{0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00}};
-        case U'И': return {{0x66, 0x66, 0x6E, 0x7A, 0x72, 0x66, 0x66, 0x00}};
-        case U'Й': return {{0x3C, 0x00, 0x66, 0x6E, 0x7A, 0x72, 0x66, 0x00}};
-        case U'К': return {{0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00}};
-        case U'Л': return {{0x3E, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00}};
-        case U'М': return {{0x63, 0x77, 0x7F, 0x6B, 0x63, 0x63, 0x63, 0x00}};
-        case U'Н': return {{0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00}};
-        case U'О': return {{0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00}};
-        case U'П': return {{0x7E, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00}};
-        case U'Р': return {{0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00}};
-        case U'С': return {{0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00}};
-        case U'Т': return {{0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00}};
-        case U'У': return {{0x66, 0x66, 0x66, 0x3E, 0x06, 0x66, 0x3C, 0x00}};
-        case U'Ф': return {{0x18, 0x7E, 0xDB, 0xDB, 0x7E, 0x18, 0x18, 0x00}};
-        case U'Х': return {{0x66, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x66, 0x00}};
-        case U'Ц': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x7E, 0x03, 0x00}};
-        case U'Ч': return {{0x66, 0x66, 0x66, 0x3E, 0x06, 0x06, 0x06, 0x00}};
-        case U'Ш': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x7F, 0x00}};
-        case U'Щ': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x7F, 0x03, 0x00}};
-        case U'Ъ': return {{0x70, 0x30, 0x30, 0x3C, 0x36, 0x36, 0x3C, 0x00}};
-        case U'Ы': return {{0x66, 0x66, 0x66, 0x7A, 0x6E, 0x6E, 0x7A, 0x00}};
-        case U'Ь': return {{0x60, 0x60, 0x60, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case U'Э': return {{0x3C, 0x66, 0x06, 0x1E, 0x06, 0x66, 0x3C, 0x00}};
-        case U'Ю': return {{0x66, 0x6E, 0x7A, 0x7E, 0x7A, 0x6E, 0x66, 0x00}};
-        case U'Я': return {{0x3E, 0x66, 0x66, 0x3E, 0x1A, 0x36, 0x66, 0x00}};
-        case U' ':
-        default: return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}};
-    }
-}
-
-void PauseMenu::drawChar(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    uint32_t cp,
-    uint32_t fgColor
-) {
-    const GlyphBitmap glyph = glyphForCodepoint(cp);
-    for (int row = 0; row < 8; ++row) {
-        for (int col = 0; col < 8; ++col) {
-            if (((glyph.rows[row] >> (7 - col)) & 1u) != 0) {
-                const int x0 = std::max(0, x + col * scale);
-                const int y0 = std::max(0, y + row * scale);
-                const int x1 = std::min(static_cast<int>(imgW), x + (col + 1) * scale);
-                const int y1 = std::min(static_cast<int>(imgH), y + (row + 1) * scale);
-                for (int py = y0; py < y1; ++py) {
-                    const size_t rowOffset = static_cast<size_t>(py) * imgW;
-                    for (int px = x0; px < x1; ++px) {
-                        pixels[rowOffset + static_cast<size_t>(px)] = fgColor;
-                    }
-                }
-            }
-        }
-    }
-}
-
-void PauseMenu::drawString(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    const std::string& text,
-    uint32_t fgColor
-) {
-    const std::vector<uint32_t> cps = decodeUtf8(text);
-    int cursorX = x;
-    for (uint32_t cp : cps) {
-        drawChar(pixels, imgW, imgH, cursorX, y, scale, cp, fgColor);
-        cursorX += 8 * scale;
-    }
-}
-
-int PauseMenu::measureStringWidth(const std::string& text, int scale) {
-    return static_cast<int>(decodeUtf8(text).size()) * 8 * scale;
-}
-
 void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t frameIndex) {
     if (!visible_ || extent_.width == 0 || extent_.height == 0 || !dirty_) {
         return;
@@ -685,14 +621,18 @@ void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t
 
     const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
     const uint32_t textCol = packColor(swapchainFormat_, 245, 248, 252, 255);
+    const uint32_t accentCol = packColor(swapchainFormat_, 120, 200, 255, 255);
 
-    for (const auto& btn : buttons_) {
+    for (size_t i = 0; i < buttons_.size(); ++i) {
+        const auto& btn = buttons_[i];
         if (!btn.visible) continue;
-        const int tw = measureStringWidth(btn.text, scale);
+        const int tw = font::measureStringWidth(btn.text, scale);
         const int th = 8 * scale;
         const int tx = static_cast<int>(std::round(btn.bounds.x + (btn.bounds.w - static_cast<float>(tw)) * 0.5f));
         const int ty = static_cast<int>(std::round(btn.bounds.y + (btn.bounds.h - static_cast<float>(th)) * 0.5f));
-        drawString(pixels, uw, uh, tx, ty, scale, btn.text, textCol);
+
+        const uint32_t col = (focusedButton_ == static_cast<int>(i)) ? accentCol : textCol;
+        font::drawString(pixels, uw, uh, tx, ty, scale, btn.text, col);
     }
 
     std::memcpy(stagingMapped_[frameIndex], pixels.data(), static_cast<size_t>(regionBytes));
@@ -766,11 +706,8 @@ void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t
 }
 
 void PauseMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
-    if (!visible_ || extent_.width == 0 || extent_.height == 0) {
-        return;
-    }
-
-    layoutWidgets();
+    if (!visible_ && currentAlpha_ < 0.02f) return;
+    if (extent_.width == 0 || extent_.height == 0) return;
 
     const float fw = static_cast<float>(extent_.width);
     const float fh = static_cast<float>(extent_.height);
@@ -783,44 +720,47 @@ void PauseMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
         ndc[3] = ((r.y + r.h) / fh) * 2.0f - 1.0f;
         return ndc;
     };
+    auto drawRect = [&](const widgets::Rect& r, float cr, float cg, float cb, float ca) {
+        const auto n = toNdcRect(r);
+        RectPushConstants pc{};
+        pc.rectMinNdc[0] = n[0]; pc.rectMinNdc[1] = n[1];
+        pc.rectMaxNdc[0] = n[2]; pc.rectMaxNdc[1] = n[3];
+        pc.bgColor[0] = cr; pc.bgColor[1] = cg; pc.bgColor[2] = cb; pc.bgColor[3] = ca;
+        vkCmdPushConstants(cmd, bgPipelineLayout_,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+        vkCmdDraw(cmd, 6, 1, 0, 0);
+    };
+    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bgPipeline_);
 
-    {
-        const auto pNdc = toNdcRect(panelBounds_);
-        RectPushConstants pc{};
-        pc.rectMinNdc[0] = pNdc[0];
-        pc.rectMinNdc[1] = pNdc[1];
-        pc.rectMaxNdc[0] = pNdc[2];
-        pc.rectMaxNdc[1] = pNdc[3];
-        pc.bgColor[0] = 0.06f;
-        pc.bgColor[1] = 0.07f;
-        pc.bgColor[2] = 0.10f;
-        pc.bgColor[3] = 0.78f;
-        vkCmdPushConstants(cmd, bgPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
-        vkCmdDraw(cmd, 6, 1, 0, 0);
+    if (currentAlpha_ > 0.001f) {
+        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * currentAlpha_);
     }
+    if (!visible_) return;
 
-    for (const auto& btn : buttons_) {
+    drawRect({panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2},
+             0.20f, 0.30f, 0.45f, 0.85f);
+    drawRect(panelBounds_, 0.06f, 0.07f, 0.10f, 0.86f);
+
+    for (size_t i = 0; i < buttons_.size(); ++i) {
+        const auto& btn = buttons_[i];
         if (!btn.visible) continue;
-        const auto bNdc = toNdcRect(btn.bounds);
-        RectPushConstants pc{};
-        pc.rectMinNdc[0] = bNdc[0];
-        pc.rectMinNdc[1] = bNdc[1];
-        pc.rectMaxNdc[0] = bNdc[2];
-        pc.rectMaxNdc[1] = bNdc[3];
 
-        widgets::Color c = btn.normalColor;
-        if (btn.pressed) c = btn.pressedColor;
-        else if (btn.hovered) c = btn.hoverColor;
+        if (focusedButton_ == static_cast<int>(i)) {
+            drawRect({btn.bounds.x - 2, btn.bounds.y - 2, btn.bounds.w + 4, btn.bounds.h + 4},
+                     0.35f, 0.65f, 0.95f, 0.95f);
+        }
 
-        pc.bgColor[0] = c.r;
-        pc.bgColor[1] = c.g;
-        pc.bgColor[2] = c.b;
-        pc.bgColor[3] = c.a;
+        const float h = buttonHoverAnim_[i];
+        const float p = btn.pressed ? 1.0f : 0.0f;
 
-        vkCmdPushConstants(cmd, bgPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
-        vkCmdDraw(cmd, 6, 1, 0, 0);
+        const float nr = lerp(lerp(btn.normalColor.r, btn.hoverColor.r, h), btn.pressedColor.r, p);
+        const float ng = lerp(lerp(btn.normalColor.g, btn.hoverColor.g, h), btn.pressedColor.g, p);
+        const float nb = lerp(lerp(btn.normalColor.b, btn.hoverColor.b, h), btn.pressedColor.b, p);
+        const float na = lerp(lerp(btn.normalColor.a, btn.hoverColor.a, h), btn.pressedColor.a, p);
+
+        drawRect(btn.bounds, nr, ng, nb, na);
     }
 
     if (textLayoutReady_) {
@@ -840,13 +780,16 @@ void PauseMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
 bool PauseMenu::onMouseMove(float mx, float my) {
     if (!visible_) return false;
     bool anyHovered = false;
-    for (auto& btn : buttons_) {
-        const bool prevHover = btn.hovered;
+    for (size_t i = 0; i < buttons_.size(); ++i) {
+        auto& btn = buttons_[i];
         btn.onMouseMove(mx, my);
-        if (btn.hovered != prevHover) {
-            dirty_ = true;
+        if (btn.hovered) {
+            anyHovered = true;
+            if (focusedButton_ != static_cast<int>(i)) {
+                focusedButton_ = static_cast<int>(i);
+                dirty_ = true;
+            }
         }
-        if (btn.hovered) anyHovered = true;
     }
     return anyHovered || panelBounds_.contains(mx, my);
 }
@@ -855,7 +798,6 @@ bool PauseMenu::onMouseDown(float mx, float my, int button) {
     if (!visible_ || button != 0) return false;
     for (auto& btn : buttons_) {
         if (btn.onMouseDown(mx, my, button)) {
-            dirty_ = true;
             return true;
         }
     }
@@ -867,11 +809,7 @@ bool PauseMenu::onMouseUp(float mx, float my, int button) {
 
     for (size_t i = 0; i < buttons_.size(); ++i) {
         auto& btn = buttons_[i];
-        const bool hadPress = btn.pressed;
         const bool clicked = btn.onMouseUp(mx, my, button);
-        if (hadPress || clicked) {
-            dirty_ = true;
-        }
         if (clicked) {
             if (i == 0 && onResume_) onResume_();
             else if (i == 1 && onSettings_) onSettings_();

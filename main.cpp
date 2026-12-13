@@ -269,6 +269,8 @@ int main() {
             const float dt = static_cast<float>(std::clamp(rawDt, 0.0, 0.05));
             lastTime = now;
 
+            renderer.uiManager().update(dt);
+
             fpsAccumTime += rawDt;
             ++fpsFrames;
             if (fpsAccumTime >= 0.25) {

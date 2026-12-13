@@ -1,5 +1,6 @@
 #include "ui/screens/settings_menu.hpp"
 
+#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -57,13 +58,13 @@ SettingsMenu::SettingsMenu(
       shaderDir_(shaderDir),
       settings_(settings) {
     widgets::Button gfxTab;
-    gfxTab.text = "Графика";
+    gfxTab.text = "ГРАФИКА";
     widgets::Button ctrlTab;
-    ctrlTab.text = "Управление";
+    ctrlTab.text = "УПРАВЛЕНИЕ";
     tabButtons_.push_back(gfxTab);
     tabButtons_.push_back(ctrlTab);
 
-    backButton_.text = "Назад";
+    backButton_.text = "НАЗАД";
 
     initCategories();
     rebuildRows();
@@ -81,11 +82,11 @@ SettingsMenu::~SettingsMenu() {
 
 void SettingsMenu::initCategories() {
     categories_.clear();
-    categories_.push_back(CategoryState{TabId::Graphics, "Изображение и FPS", true});
-    categories_.push_back(CategoryState{TabId::Graphics, "Качество и камера", true});
-    categories_.push_back(CategoryState{TabId::Controls, "Движение WASD", true});
-    categories_.push_back(CategoryState{TabId::Controls, "ЛКМ / ПКМ и действия", true});
-    categories_.push_back(CategoryState{TabId::Controls, "Особые действия", true});
+    categories_.push_back(CategoryState{TabId::Graphics, "ЭКРАН И ЭФФЕКТЫ", true});
+    categories_.push_back(CategoryState{TabId::Graphics, "КАМЕРА", true});
+    categories_.push_back(CategoryState{TabId::Controls, "ДВИЖЕНИЕ", true});
+    categories_.push_back(CategoryState{TabId::Controls, "ДЕЙСТВИЯ", true});
+    categories_.push_back(CategoryState{TabId::Controls, "ПРОЧЕЕ", true});
 }
 
 void SettingsMenu::rebuildRows() {
@@ -97,18 +98,24 @@ void SettingsMenu::rebuildRows() {
             h.kind = RowKind::CategoryHeader;
             h.groupIndex = 0;
             h.label = categories_[0].title;
+            h.interactive = true;
             rows_.push_back(h);
 
             if (categories_[0].expanded) {
                 RowItem fps;
                 fps.kind = RowKind::FpsLimitCycle;
-                fps.label = "Лимит FPS";
+                fps.label = "ЛИМИТ FPS";
                 rows_.push_back(fps);
 
                 RowItem br;
                 br.kind = RowKind::BrightnessSlider;
-                br.label = "Яркость";
+                br.label = "ЯРКОСТЬ ИГРЫ";
                 rows_.push_back(br);
+
+                RowItem msaa;
+                msaa.kind = RowKind::MsaaCycle;
+                msaa.label = "СГЛАЖИВАНИЕ";
+                rows_.push_back(msaa);
             }
         }
         {
@@ -116,17 +123,13 @@ void SettingsMenu::rebuildRows() {
             h.kind = RowKind::CategoryHeader;
             h.groupIndex = 1;
             h.label = categories_[1].title;
+            h.interactive = true;
             rows_.push_back(h);
 
             if (categories_[1].expanded) {
-                RowItem msaa;
-                msaa.kind = RowKind::MsaaCycle;
-                msaa.label = "Сглаживание MSAA";
-                rows_.push_back(msaa);
-
                 RowItem fov;
                 fov.kind = RowKind::FovSlider;
-                fov.label = "Угол обзора FOV";
+                fov.label = "УГОЛ ОБЗОРА";
                 rows_.push_back(fov);
             }
         }
@@ -136,6 +139,7 @@ void SettingsMenu::rebuildRows() {
             h.kind = RowKind::CategoryHeader;
             h.groupIndex = 2;
             h.label = categories_[2].title;
+            h.interactive = true;
             rows_.push_back(h);
 
             if (categories_[2].expanded) {
@@ -161,6 +165,7 @@ void SettingsMenu::rebuildRows() {
             h.kind = RowKind::CategoryHeader;
             h.groupIndex = 3;
             h.label = categories_[3].title;
+            h.interactive = true;
             rows_.push_back(h);
 
             if (categories_[3].expanded) {
@@ -182,12 +187,13 @@ void SettingsMenu::rebuildRows() {
             h.kind = RowKind::CategoryHeader;
             h.groupIndex = 4;
             h.label = categories_[4].title;
+            h.interactive = true;
             rows_.push_back(h);
 
             if (categories_[4].expanded) {
                 RowItem sens;
                 sens.kind = RowKind::SensitivitySlider;
-                sens.label = "Чувствительность";
+                sens.label = "ЧУВСТ. МЫШИ";
                 rows_.push_back(sens);
 
                 RowItem f3;
@@ -199,6 +205,8 @@ void SettingsMenu::rebuildRows() {
         }
     }
 
+    if (focusedRow_ >= static_cast<int>(rows_.size())) focusedRow_ = -1;
+
     layoutWidgets();
     dirty_ = true;
 }
@@ -207,6 +215,7 @@ void SettingsMenu::setVisible(bool visible) {
     if (visible_ != visible) {
         visible_ = visible;
         listeningAction_.reset();
+        focusedRow_ = -1;
         if (!visible_) {
             backButton_.hovered = false;
             backButton_.pressed = false;
@@ -219,8 +228,71 @@ void SettingsMenu::setVisible(bool visible) {
                 r.pressed = false;
                 r.dragging = false;
             }
+        } else {
+            dirty_ = true;
         }
-        dirty_ = true;
+    }
+}
+
+void SettingsMenu::update(float dt) {
+    if (extent_.width == 0 || extent_.height == 0) return;
+    globalTime_ += dt;
+
+    const float targetA = visible_ ? 1.0f : 0.0f;
+    const float k = std::min(1.0f, 14.0f * dt);
+    currentAlpha_ += (targetA - currentAlpha_) * k;
+    if (std::abs(currentAlpha_ - targetA) < 0.002f) currentAlpha_ = targetA;
+
+    if (listeningAction_.has_value()) {
+        const float elapsed = globalTime_ - rebindStartTime_;
+        if (elapsed > 6.0f) {
+            listeningAction_.reset();
+            dirty_ = true;
+        } else {
+            const int tick = static_cast<int>(elapsed);
+            if (tick != lastRebindTickSec_) {
+                lastRebindTickSec_ = tick;
+                dirty_ = true;
+            }
+        }
+    } else {
+        lastRebindTickSec_ = -1;
+    }
+
+    if (rowAnims_.size() != rows_.size()) rowAnims_.resize(rows_.size());
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        auto& a = rowAnims_[i];
+        const auto& r = rows_[i];
+        const bool isFocused = (focusedRow_ == static_cast<int>(i));
+        const float th = (r.hovered || isFocused) ? 1.0f : 0.0f;
+        a.hoverT += (th - a.hoverT) * std::min(1.0f, 18.0f * dt);
+        const float tp = (r.pressed || r.dragging) ? 1.0f : 0.0f;
+        a.pressT += (tp - a.pressT) * std::min(1.0f, 30.0f * dt);
+        const float tf = isFocused ? 1.0f : 0.0f;
+        a.focusT += (tf - a.focusT) * std::min(1.0f, 18.0f * dt);
+
+        float targetV = a.valueT;
+        switch (r.kind) {
+            case RowKind::BrightnessSlider:
+                targetV = std::clamp((settings_.brightness - 0.50f) / 1.30f, 0.0f, 1.0f); break;
+            case RowKind::FovSlider:
+                targetV = std::clamp((settings_.fovDegrees - 45.0f) / 65.0f, 0.0f, 1.0f); break;
+            case RowKind::SensitivitySlider:
+                targetV = std::clamp((settings_.mouseSensitivity - 0.02f) / 0.28f, 0.0f, 1.0f); break;
+            default:
+                targetV = 0.0f; break;
+        }
+        a.valueT += (targetV - a.valueT) * std::min(1.0f, 22.0f * dt);
+    }
+
+    if (tabHoverAnim_.size() != tabButtons_.size()) tabHoverAnim_.resize(tabButtons_.size());
+    for (size_t i = 0; i < tabButtons_.size(); ++i) {
+        const float th = tabButtons_[i].hovered ? 1.0f : 0.0f;
+        tabHoverAnim_[i] += (th - tabHoverAnim_[i]) * std::min(1.0f, 18.0f * dt);
+    }
+    {
+        const float th = backButton_.hovered ? 1.0f : 0.0f;
+        backHoverAnim_ += (th - backHoverAnim_) * std::min(1.0f, 18.0f * dt);
     }
 }
 
@@ -262,7 +334,7 @@ void SettingsMenu::layoutWidgets() {
 
     const float rowH = std::clamp(42.0f * uiScale_, 32.0f, 52.0f);
     const float rowGap = std::clamp(8.0f * uiScale_, 5.0f, 12.0f);
-    const float valW = std::clamp(260.0f * uiScale_, 150.0f, contentBounds_.w * 0.42f);
+    const float valW = std::clamp(260.0f * uiScale_, 150.0f, contentBounds_.w * 0.45f);
 
     float totalH = 0.0f;
     for (size_t i = 0; i < rows_.size(); ++i) {
@@ -315,7 +387,7 @@ void SettingsMenu::cycleFpsLimit() {
 }
 
 void SettingsMenu::cycleMsaa() {
-    static constexpr int presets[] = {1, 2, 4};
+    static constexpr int presets[] = {4, 2, 1};
     constexpr size_t count = sizeof(presets) / sizeof(presets[0]);
     size_t idx = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -351,7 +423,9 @@ std::string SettingsMenu::rowValueText(const RowItem& row) const {
     switch (row.kind) {
         case RowKind::CategoryHeader: {
             if (row.groupIndex >= 0 && row.groupIndex < static_cast<int>(categories_.size())) {
-                return categories_[static_cast<size_t>(row.groupIndex)].expanded ? "[-]" : "[+]";
+                return categories_[static_cast<size_t>(row.groupIndex)].expanded
+                    ? "\u25BC"
+                    : "\u25B6";
             }
             return "";
         }
@@ -359,8 +433,10 @@ std::string SettingsMenu::rowValueText(const RowItem& row) const {
             if (settings_.fpsLimit <= 0) return "БЕЗ ЛИМИТА";
             return std::to_string(settings_.fpsLimit) + " FPS";
         case RowKind::MsaaCycle:
-            if (settings_.msaaSamples <= 1) return "ВЫКЛ";
-            return "MSAA X" + std::to_string(settings_.msaaSamples);
+            if (settings_.msaaSamples <= 1) return "НЕТ";
+            if (settings_.msaaSamples == 2) return "MSAA 2X";
+            if (settings_.msaaSamples == 4) return "MSAA 4X";
+            return "MSAA " + std::to_string(settings_.msaaSamples) + "X";
         case RowKind::BrightnessSlider:
             std::snprintf(buf, sizeof(buf), "%.0f%%", settings_.brightness * 100.0f);
             return std::string(buf);
@@ -372,63 +448,152 @@ std::string SettingsMenu::rowValueText(const RowItem& row) const {
             return std::string(buf);
         case RowKind::KeyRebind:
             if (listeningAction_.has_value() && *listeningAction_ == row.action) {
-                return "< НАЖМИТЕ КЛАВИШУ >";
+                const int secsLeft = std::max(0, static_cast<int>(std::ceil(6.0f - (globalTime_ - rebindStartTime_))));
+                return "< " + std::to_string(secsLeft) + " СЕК >";
             }
             return app::bindingLabel(settings_.bindings[static_cast<size_t>(row.action)]);
     }
     return "";
 }
 
-bool SettingsMenu::onKeyDown(int key, int) {
+void SettingsMenu::moveFocus(int dir) {
+    if (rows_.empty()) return;
+    const int n = static_cast<int>(rows_.size());
+    int cur = focusedRow_;
+    if (cur < 0 || cur >= n) cur = dir > 0 ? -1 : n;
+    for (int i = 0; i < n; ++i) {
+        cur += dir;
+        if (cur < 0) cur = n - 1;
+        if (cur >= n) cur = 0;
+        if (rows_[cur].interactive) {
+            focusedRow_ = cur;
+            scrollToFocused();
+            return;
+        }
+    }
+}
+
+void SettingsMenu::scrollToFocused() {
+    if (focusedRow_ < 0 || focusedRow_ >= static_cast<int>(rows_.size())) return;
+    const auto& r = rows_[focusedRow_];
+    const float margin = 8.0f * uiScale_;
+    if (r.bounds.y < contentBounds_.y + margin) {
+        scrollY_ = std::max(0.0f, scrollY_ - (contentBounds_.y + margin - r.bounds.y));
+        layoutWidgets();
+    } else if (r.bounds.y + r.bounds.h > contentBounds_.y + contentBounds_.h - margin) {
+        scrollY_ = std::min(maxScrollY_, scrollY_ + (r.bounds.y + r.bounds.h - (contentBounds_.y + contentBounds_.h - margin)));
+        layoutWidgets();
+    }
+}
+
+void SettingsMenu::activateFocused() {
+    if (focusedRow_ < 0 || focusedRow_ >= static_cast<int>(rows_.size())) return;
+    RowItem& r = rows_[focusedRow_];
+    switch (r.kind) {
+        case RowKind::CategoryHeader:
+            if (r.groupIndex >= 0 && r.groupIndex < static_cast<int>(categories_.size())) {
+                categories_[r.groupIndex].expanded = !categories_[r.groupIndex].expanded;
+                rebuildRows();
+            }
+            break;
+        case RowKind::FpsLimitCycle: cycleFpsLimit(); break;
+        case RowKind::MsaaCycle:     cycleMsaa(); break;
+        case RowKind::KeyRebind:
+            listeningAction_ = r.action;
+            rebindStartTime_ = globalTime_;
+            lastRebindTickSec_ = -1;
+            dirty_ = true;
+            break;
+        default: break;
+    }
+}
+
+void SettingsMenu::adjustFocusedSlider(int dir) {
+    if (focusedRow_ < 0 || focusedRow_ >= static_cast<int>(rows_.size())) return;
+    RowItem& r = rows_[focusedRow_];
+    const float s = dir > 0 ? 1.0f : -1.0f;
+    if (r.kind == RowKind::BrightnessSlider) {
+        settings_.brightness = std::clamp(settings_.brightness + s * 0.03f, 0.50f, 1.80f);
+        if (onApplyGraphics_) onApplyGraphics_(false);
+        dirty_ = true;
+    } else if (r.kind == RowKind::FovSlider) {
+        settings_.fovDegrees = std::round(std::clamp(settings_.fovDegrees + s * 2.0f, 45.0f, 110.0f));
+        if (onApplyGraphics_) onApplyGraphics_(false);
+        dirty_ = true;
+    } else if (r.kind == RowKind::SensitivitySlider) {
+        settings_.mouseSensitivity = std::clamp(settings_.mouseSensitivity + s * 0.01f, 0.02f, 0.30f);
+        if (onApplyControls_) onApplyControls_();
+        dirty_ = true;
+    }
+}
+
+bool SettingsMenu::onKeyDown(int key, int mods) {
     if (!visible_) return false;
+
     if (listeningAction_.has_value()) {
         if (key == GLFW_KEY_ESCAPE) {
             listeningAction_.reset();
             dirty_ = true;
             return true;
         }
-        if (key != GLFW_KEY_UNKNOWN) {
-            settings_.bindings[static_cast<size_t>(*listeningAction_)] = app::KeyBinding{0, key};
-            listeningAction_.reset();
-            if (onApplyControls_) onApplyControls_();
-            dirty_ = true;
+        if (key == GLFW_KEY_LEFT_SHIFT || key == GLFW_KEY_RIGHT_SHIFT ||
+            key == GLFW_KEY_LEFT_CONTROL || key == GLFW_KEY_RIGHT_CONTROL ||
+            key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT ||
+            key == GLFW_KEY_LEFT_SUPER || key == GLFW_KEY_RIGHT_SUPER ||
+            key == GLFW_KEY_UNKNOWN || key < 0) {
+            return true;
         }
+        settings_.bindings[static_cast<size_t>(*listeningAction_)] = app::KeyBinding{0, key};
+        listeningAction_.reset();
+        if (onApplyControls_) onApplyControls_();
+        dirty_ = true;
         return true;
     }
+
     if (key == GLFW_KEY_ESCAPE) {
         if (onBack_) onBack_();
         return true;
     }
+
+    if (key == GLFW_KEY_TAB) { moveFocus((mods & GLFW_MOD_SHIFT) ? -1 : 1); return true; }
+    if (key == GLFW_KEY_DOWN || key == GLFW_KEY_S) { moveFocus(1); return true; }
+    if (key == GLFW_KEY_UP || key == GLFW_KEY_W)   { moveFocus(-1); return true; }
+
+    if (key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT || key == GLFW_KEY_A || key == GLFW_KEY_D) {
+        if (focusedRow_ >= 0 && focusedRow_ < static_cast<int>(rows_.size())) {
+            const auto k = rows_[focusedRow_].kind;
+            if (k == RowKind::BrightnessSlider || k == RowKind::FovSlider || k == RowKind::SensitivitySlider) {
+                adjustFocusedSlider((key == GLFW_KEY_RIGHT || key == GLFW_KEY_D) ? 1 : -1);
+            }
+        }
+        return true;
+    }
+
+    if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_SPACE) {
+        activateFocused();
+        return true;
+    }
+
     return true;
 }
 
 bool SettingsMenu::onMouseMove(float mx, float my) {
     if (!visible_) return false;
-    bool changed = false;
 
-    for (auto& t : tabButtons_) {
-        const bool prev = t.hovered;
-        t.onMouseMove(mx, my);
-        if (t.hovered != prev) changed = true;
-    }
+    for (auto& t : tabButtons_) t.onMouseMove(mx, my);
+    backButton_.onMouseMove(mx, my);
 
-    {
-        const bool prev = backButton_.hovered;
-        backButton_.onMouseMove(mx, my);
-        if (backButton_.hovered != prev) changed = true;
-    }
-
-    for (auto& r : rows_) {
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        auto& r = rows_[i];
         if (r.dragging) {
             updateSliderFromMouse(r, mx);
-            changed = true;
         }
-        const bool prevH = r.hovered;
         r.hovered = contentBounds_.contains(mx, my) && r.bounds.contains(mx, my);
-        if (r.hovered != prevH) changed = true;
+        if (r.hovered && focusedRow_ != static_cast<int>(i)) {
+            focusedRow_ = static_cast<int>(i);
+            dirty_ = true;
+        }
     }
-
-    if (changed) dirty_ = true;
     return panelBounds_.contains(mx, my);
 }
 
@@ -445,31 +610,23 @@ bool SettingsMenu::onMouseDown(float mx, float my, int button) {
 
     if (button != 0) return panelBounds_.contains(mx, my);
 
-    for (auto& t : tabButtons_) {
-        if (t.onMouseDown(mx, my, button)) {
-            dirty_ = true;
-            return true;
-        }
-    }
-
-    if (backButton_.onMouseDown(mx, my, button)) {
-        dirty_ = true;
-        return true;
-    }
+    for (auto& t : tabButtons_) if (t.onMouseDown(mx, my, button)) return true;
+    if (backButton_.onMouseDown(mx, my, button)) return true;
 
     if (contentBounds_.contains(mx, my)) {
         for (auto& r : rows_) {
             if (!r.bounds.contains(mx, my)) continue;
             r.pressed = true;
-            if (r.kind == RowKind::BrightnessSlider || r.kind == RowKind::FovSlider || r.kind == RowKind::SensitivitySlider) {
+            focusedRow_ = static_cast<int>(&r - rows_.data());
+            if (r.kind == RowKind::BrightnessSlider ||
+                r.kind == RowKind::FovSlider ||
+                r.kind == RowKind::SensitivitySlider) {
                 r.dragging = true;
                 updateSliderFromMouse(r, mx);
             }
-            dirty_ = true;
             return true;
         }
     }
-
     return panelBounds_.contains(mx, my);
 }
 
@@ -478,29 +635,23 @@ bool SettingsMenu::onMouseUp(float mx, float my, int button) {
 
     for (size_t i = 0; i < tabButtons_.size(); ++i) {
         auto& t = tabButtons_[i];
-        const bool hadP = t.pressed;
         const bool clicked = t.onMouseUp(mx, my, button);
-        if (hadP || clicked) dirty_ = true;
         if (clicked) {
             const TabId nextTab = (i == 0) ? TabId::Graphics : TabId::Controls;
             if (activeTab_ != nextTab) {
                 activeTab_ = nextTab;
                 scrollY_ = 0.0f;
                 listeningAction_.reset();
+                focusedRow_ = -1;
                 rebuildRows();
             }
             return true;
         }
     }
 
-    {
-        const bool hadP = backButton_.pressed;
-        const bool clicked = backButton_.onMouseUp(mx, my, button);
-        if (hadP || clicked) dirty_ = true;
-        if (clicked) {
-            if (onBack_) onBack_();
-            return true;
-        }
+    if (backButton_.onMouseUp(mx, my, button)) {
+        if (onBack_) onBack_();
+        return true;
     }
 
     for (auto& r : rows_) {
@@ -509,35 +660,26 @@ bool SettingsMenu::onMouseUp(float mx, float my, int button) {
         r.pressed = false;
         r.dragging = false;
 
-        if (wasDragging) {
-            updateSliderFromMouse(r, mx);
-            dirty_ = true;
-            return true;
-        }
+        if (wasDragging) { updateSliderFromMouse(r, mx); return true; }
 
         if (wasPressed && contentBounds_.contains(mx, my) && r.bounds.contains(mx, my)) {
-            if (r.kind == RowKind::CategoryHeader && r.groupIndex >= 0 && r.groupIndex < static_cast<int>(categories_.size())) {
+            if (r.kind == RowKind::CategoryHeader) {
                 auto& cat = categories_[static_cast<size_t>(r.groupIndex)];
                 cat.expanded = !cat.expanded;
                 rebuildRows();
                 return true;
             }
-            if (r.kind == RowKind::FpsLimitCycle) {
-                cycleFpsLimit();
-                return true;
-            }
-            if (r.kind == RowKind::MsaaCycle) {
-                cycleMsaa();
-                return true;
-            }
+            if (r.kind == RowKind::FpsLimitCycle) { cycleFpsLimit(); return true; }
+            if (r.kind == RowKind::MsaaCycle)     { cycleMsaa(); return true; }
             if (r.kind == RowKind::KeyRebind) {
                 listeningAction_ = r.action;
+                rebindStartTime_ = globalTime_;
+                lastRebindTickSec_ = -1;
                 dirty_ = true;
                 return true;
             }
         }
     }
-
     return panelBounds_.contains(mx, my);
 }
 
@@ -980,145 +1122,6 @@ void SettingsMenu::destroyTextImage() {
     textLayoutReady_ = false;
 }
 
-std::vector<uint32_t> SettingsMenu::decodeUtf8(const std::string& text) {
-    std::vector<uint32_t> cps;
-    size_t i = 0;
-    while (i < text.size()) {
-        const unsigned char c0 = static_cast<unsigned char>(text[i]);
-        if (c0 < 0x80) {
-            cps.push_back(c0);
-            i += 1;
-        } else if ((c0 & 0xE0) == 0xC0 && i + 1 < text.size()) {
-            const unsigned char c1 = static_cast<unsigned char>(text[i + 1]);
-            cps.push_back(((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu));
-            i += 2;
-        } else if ((c0 & 0xF0) == 0xE0 && i + 2 < text.size()) {
-            const unsigned char c1 = static_cast<unsigned char>(text[i + 1]);
-            const unsigned char c2 = static_cast<unsigned char>(text[i + 2]);
-            cps.push_back(((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu));
-            i += 3;
-        } else {
-            cps.push_back(U'?');
-            i += 1;
-        }
-    }
-    return cps;
-}
-
-SettingsMenu::GlyphBitmap SettingsMenu::glyphForCodepoint(uint32_t cp) {
-    if (cp >= U'a' && cp <= U'z') cp = cp - U'a' + U'A';
-    if (cp >= U'а' && cp <= U'я') cp = cp - U'а' + U'А';
-    if (cp == U'ё') cp = U'Ё';
-
-    switch (cp) {
-        case U'А': return {{0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00}};
-        case U'Б': return {{0x7E, 0x60, 0x60, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case U'В': return {{0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case U'Г': return {{0x7E, 0x66, 0x60, 0x60, 0x60, 0x60, 0x60, 0x00}};
-        case U'Д': return {{0x1E, 0x36, 0x36, 0x36, 0x7F, 0x63, 0x63, 0x00}};
-        case U'Е':
-        case U'Ё': return {{0x7E, 0x60, 0x60, 0x78, 0x60, 0x60, 0x7E, 0x00}};
-        case U'Ж': return {{0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00}};
-        case U'З': return {{0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00}};
-        case U'И': return {{0x66, 0x66, 0x6E, 0x7A, 0x72, 0x66, 0x66, 0x00}};
-        case U'Й': return {{0x3C, 0x00, 0x66, 0x6E, 0x7A, 0x72, 0x66, 0x00}};
-        case U'К': return {{0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00}};
-        case U'Л': return {{0x3E, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00}};
-        case U'М': return {{0x63, 0x77, 0x7F, 0x6B, 0x63, 0x63, 0x63, 0x00}};
-        case U'Н': return {{0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00}};
-        case U'О': return {{0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00}};
-        case U'П': return {{0x7E, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x00}};
-        case U'Р': return {{0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00}};
-        case U'С': return {{0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00}};
-        case U'Т': return {{0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00}};
-        case U'У': return {{0x66, 0x66, 0x66, 0x3E, 0x06, 0x66, 0x3C, 0x00}};
-        case U'Ф': return {{0x18, 0x7E, 0xDB, 0xDB, 0x7E, 0x18, 0x18, 0x00}};
-        case U'Х': return {{0x66, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x66, 0x00}};
-        case U'Ц': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x7E, 0x03, 0x00}};
-        case U'Ч': return {{0x66, 0x66, 0x66, 0x3E, 0x06, 0x06, 0x06, 0x00}};
-        case U'Ш': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x7F, 0x00}};
-        case U'Щ': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x7F, 0x03, 0x00}};
-        case U'Ъ': return {{0x70, 0x30, 0x30, 0x3C, 0x36, 0x36, 0x3C, 0x00}};
-        case U'Ы': return {{0x66, 0x66, 0x66, 0x7A, 0x6E, 0x6E, 0x7A, 0x00}};
-        case U'Ь': return {{0x60, 0x60, 0x60, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case U'Э': return {{0x3C, 0x66, 0x06, 0x1E, 0x06, 0x66, 0x3C, 0x00}};
-        case U'Ю': return {{0x66, 0x6E, 0x7A, 0x7E, 0x7A, 0x6E, 0x66, 0x00}};
-        case U'Я': return {{0x3E, 0x66, 0x66, 0x3E, 0x1A, 0x36, 0x66, 0x00}};
-        case U'0': return {{0x3C, 0x66, 0x6E, 0x7A, 0x76, 0x66, 0x3C, 0x00}};
-        case U'1': return {{0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00}};
-        case U'2': return {{0x3C, 0x66, 0x06, 0x1C, 0x30, 0x60, 0x7E, 0x00}};
-        case U'3': return {{0x7E, 0x0C, 0x18, 0x1C, 0x06, 0x66, 0x3C, 0x00}};
-        case U'4': return {{0x0C, 0x1C, 0x3C, 0x6C, 0x7E, 0x0C, 0x0C, 0x00}};
-        case U'5': return {{0x7E, 0x60, 0x7C, 0x06, 0x06, 0x66, 0x3C, 0x00}};
-        case U'6': return {{0x3C, 0x60, 0x7C, 0x66, 0x66, 0x66, 0x3C, 0x00}};
-        case U'7': return {{0x7E, 0x06, 0x0C, 0x18, 0x30, 0x30, 0x30, 0x00}};
-        case U'8': return {{0x3C, 0x66, 0x66, 0x3C, 0x66, 0x66, 0x3C, 0x00}};
-        case U'9': return {{0x3C, 0x66, 0x66, 0x3E, 0x06, 0x0C, 0x38, 0x00}};
-        case U'/': return {{0x06, 0x0C, 0x18, 0x30, 0x60, 0x00, 0x00, 0x00}};
-        case U'-': return {{0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00}};
-        case U'+': return {{0x00, 0x18, 0x18, 0x7E, 0x18, 0x18, 0x00, 0x00}};
-        case U'.': return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00}};
-        case U'%': return {{0x62, 0x64, 0x08, 0x10, 0x26, 0x46, 0x00, 0x00}};
-        case U'[': return {{0x3C, 0x30, 0x30, 0x30, 0x30, 0x30, 0x3C, 0x00}};
-        case U']': return {{0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3C, 0x00}};
-        case U'<': return {{0x0C, 0x18, 0x30, 0x60, 0x30, 0x18, 0x0C, 0x00}};
-        case U'>': return {{0x30, 0x18, 0x0C, 0x06, 0x0C, 0x18, 0x30, 0x00}};
-        case U' ':
-        default: return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}};
-    }
-}
-
-void SettingsMenu::drawChar(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    uint32_t cp,
-    uint32_t fgColor
-) {
-    const GlyphBitmap glyph = glyphForCodepoint(cp);
-    for (int row = 0; row < 8; ++row) {
-        for (int col = 0; col < 8; ++col) {
-            if (((glyph.rows[row] >> (7 - col)) & 1u) != 0) {
-                const int x0 = std::max(0, x + col * scale);
-                const int y0 = std::max(0, y + row * scale);
-                const int x1 = std::min(static_cast<int>(imgW), x + (col + 1) * scale);
-                const int y1 = std::min(static_cast<int>(imgH), y + (row + 1) * scale);
-                for (int py = y0; py < y1; ++py) {
-                    const size_t rowOffset = static_cast<size_t>(py) * imgW;
-                    for (int px = x0; px < x1; ++px) {
-                        pixels[rowOffset + static_cast<size_t>(px)] = fgColor;
-                    }
-                }
-            }
-        }
-    }
-}
-
-void SettingsMenu::drawString(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    const std::string& text,
-    uint32_t fgColor
-) {
-    const std::vector<uint32_t> cps = decodeUtf8(text);
-    int cursorX = x;
-    for (uint32_t cp : cps) {
-        drawChar(pixels, imgW, imgH, cursorX, y, scale, cp, fgColor);
-        cursorX += 8 * scale;
-    }
-}
-
-int SettingsMenu::measureStringWidth(const std::string& text, int scale) {
-    return static_cast<int>(decodeUtf8(text).size()) * 8 * scale;
-}
-
 void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t frameIndex) {
     if (!visible_ || extent_.width == 0 || extent_.height == 0 || !dirty_) {
         return;
@@ -1141,48 +1144,56 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     const uint32_t textCol = packColor(swapchainFormat_, 245, 248, 252, 255);
     const uint32_t mutedCol = packColor(swapchainFormat_, 170, 185, 205, 255);
     const uint32_t accentCol = packColor(swapchainFormat_, 120, 200, 255, 255);
+    const uint32_t goldCol = packColor(swapchainFormat_, 255, 215, 0, 255);
 
     for (size_t i = 0; i < tabButtons_.size(); ++i) {
         const auto& t = tabButtons_[i];
         const bool isActive = (i == 0 && activeTab_ == TabId::Graphics) || (i == 1 && activeTab_ == TabId::Controls);
-        const int tw = measureStringWidth(t.text, scale);
+        const int tw = font::measureStringWidth(t.text, scale);
         const int th = 8 * scale;
         const int tx = static_cast<int>(std::round(t.bounds.x + (t.bounds.w - static_cast<float>(tw)) * 0.5f));
         const int ty = static_cast<int>(std::round(t.bounds.y + (t.bounds.h - static_cast<float>(th)) * 0.5f));
-        drawString(pixels, uw, uh, tx, ty, scale, t.text, isActive ? accentCol : textCol);
+        font::drawString(pixels, uw, uh, tx, ty, scale, t.text, isActive ? accentCol : textCol);
     }
 
     {
-        const int tw = measureStringWidth(backButton_.text, scale);
+        const int tw = font::measureStringWidth(backButton_.text, scale);
         const int th = 8 * scale;
         const int tx = static_cast<int>(std::round(backButton_.bounds.x + (backButton_.bounds.w - static_cast<float>(tw)) * 0.5f));
         const int ty = static_cast<int>(std::round(backButton_.bounds.y + (backButton_.bounds.h - static_cast<float>(th)) * 0.5f));
-        drawString(pixels, uw, uh, tx, ty, scale, backButton_.text, textCol);
+        font::drawString(pixels, uw, uh, tx, ty, scale, backButton_.text, textCol);
     }
 
-    for (const auto& r : rows_) {
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        const auto& r = rows_[i];
         if (r.bounds.y + r.bounds.h < contentBounds_.y || r.bounds.y > contentBounds_.y + contentBounds_.h) {
             continue;
         }
+        const bool isFocused = (focusedRow_ == static_cast<int>(i));
         const int th = 8 * scale;
         const int ty = static_cast<int>(std::round(r.bounds.y + (r.bounds.h - static_cast<float>(th)) * 0.5f));
         const int lx = static_cast<int>(std::round(r.bounds.x + 12.0f * uiScale_));
 
         if (r.kind == RowKind::CategoryHeader) {
-            drawString(pixels, uw, uh, lx, ty, scale, r.label, accentCol);
+            font::drawString(pixels, uw, uh, lx, ty, scale, r.label, isFocused ? goldCol : accentCol);
             const std::string tag = rowValueText(r);
-            const int rw = measureStringWidth(tag, scale);
+            const int rw = font::measureStringWidth(tag, scale);
             const int rx = static_cast<int>(std::round(r.bounds.x + r.bounds.w - static_cast<float>(rw) - 12.0f * uiScale_));
-            drawString(pixels, uw, uh, rx, ty, scale, tag, accentCol);
+            font::drawString(pixels, uw, uh, rx, ty, scale, tag, isFocused ? goldCol : accentCol);
         } else {
-            drawString(pixels, uw, uh, lx, ty, scale, r.label, textCol);
+            font::drawString(pixels, uw, uh, lx, ty, scale, r.label, isFocused ? goldCol : textCol);
             const std::string val = rowValueText(r);
-            const int vw = measureStringWidth(val, scale);
-            const int vx = static_cast<int>(std::round(r.valueBounds.x + (r.valueBounds.w - static_cast<float>(vw)) * 0.5f));
+            const int vw = font::measureStringWidth(val, scale);
+
+            int vx = static_cast<int>(std::round(r.valueBounds.x + (r.valueBounds.w - static_cast<float>(vw)) * 0.5f));
+            if (vx < static_cast<int>(r.valueBounds.x)) {
+                vx = static_cast<int>(r.valueBounds.x);
+            }
+
             const uint32_t vc = (listeningAction_.has_value() && r.kind == RowKind::KeyRebind && *listeningAction_ == r.action)
                 ? accentCol
-                : mutedCol;
-            drawString(pixels, uw, uh, vx, ty, scale, val, vc);
+                : (isFocused ? goldCol : mutedCol);
+            font::drawString(pixels, uw, uh, vx, ty, scale, val, vc);
         }
     }
 
@@ -1257,11 +1268,11 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
 }
 
 void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
-    if (!visible_ || extent_.width == 0 || extent_.height == 0) {
-        return;
-    }
+    if (!visible_ && currentAlpha_ < 0.02f) return;
+    if (extent_.width == 0 || extent_.height == 0) return;
 
-    layoutWidgets();
+    if (rowAnims_.size() != rows_.size()) rowAnims_.resize(rows_.size());
+    if (tabHoverAnim_.size() != tabButtons_.size()) tabHoverAnim_.resize(tabButtons_.size());
 
     const float fw = static_cast<float>(extent_.width);
     const float fh = static_cast<float>(extent_.height);
@@ -1274,78 +1285,117 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
         ndc[3] = ((r.y + r.h) / fh) * 2.0f - 1.0f;
         return ndc;
     };
-
     auto drawRect = [&](const widgets::Rect& r, float cr, float cg, float cb, float ca) {
         const auto n = toNdcRect(r);
         RectPushConstants pc{};
-        pc.rectMinNdc[0] = n[0];
-        pc.rectMinNdc[1] = n[1];
-        pc.rectMaxNdc[0] = n[2];
-        pc.rectMaxNdc[1] = n[3];
-        pc.bgColor[0] = cr;
-        pc.bgColor[1] = cg;
-        pc.bgColor[2] = cb;
-        pc.bgColor[3] = ca;
-        vkCmdPushConstants(cmd, bgPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+        pc.rectMinNdc[0] = n[0]; pc.rectMinNdc[1] = n[1];
+        pc.rectMaxNdc[0] = n[2]; pc.rectMaxNdc[1] = n[3];
+        pc.bgColor[0] = cr; pc.bgColor[1] = cg; pc.bgColor[2] = cb; pc.bgColor[3] = ca;
+        vkCmdPushConstants(cmd, bgPipelineLayout_,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
         vkCmdDraw(cmd, 6, 1, 0, 0);
     };
+    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bgPipeline_);
 
+    if (currentAlpha_ > 0.001f) {
+        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * currentAlpha_);
+    }
+    if (!visible_) return;
+
+    drawRect({panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2},
+             0.20f, 0.35f, 0.55f, 0.85f);
     drawRect(panelBounds_, 0.05f, 0.06f, 0.09f, 0.86f);
 
     for (size_t i = 0; i < tabButtons_.size(); ++i) {
         const auto& t = tabButtons_[i];
-        const bool isActive = (i == 0 && activeTab_ == TabId::Graphics) || (i == 1 && activeTab_ == TabId::Controls);
-        if (isActive) drawRect(t.bounds, 0.16f, 0.28f, 0.42f, 0.92f);
-        else if (t.hovered) drawRect(t.bounds, 0.18f, 0.20f, 0.26f, 0.88f);
-        else drawRect(t.bounds, 0.11f, 0.13f, 0.17f, 0.85f);
+        const bool isActive = (i == 0 && activeTab_ == TabId::Graphics) ||
+                              (i == 1 && activeTab_ == TabId::Controls);
+        if (isActive) {
+            drawRect(t.bounds, 0.16f, 0.28f, 0.42f, 0.92f);
+        } else {
+            const float h = tabHoverAnim_[i];
+            drawRect(t.bounds,
+                     lerp(0.11f, 0.18f, h),
+                     lerp(0.13f, 0.20f, h),
+                     lerp(0.17f, 0.26f, h),
+                     lerp(0.85f, 0.88f, h));
+        }
     }
 
     {
-        widgets::Color c = backButton_.normalColor;
-        if (backButton_.pressed) c = backButton_.pressedColor;
-        else if (backButton_.hovered) c = backButton_.hoverColor;
-        drawRect(backButton_.bounds, c.r, c.g, c.b, c.a);
+        const float h = backHoverAnim_;
+        const float p = backButton_.pressed ? 1.0f : 0.0f;
+        drawRect(backButton_.bounds,
+                 lerp(lerp(0.16f, 0.24f, h), 0.12f, p),
+                 lerp(lerp(0.18f, 0.27f, h), 0.14f, p),
+                 lerp(lerp(0.22f, 0.33f, h), 0.18f, p),
+                 lerp(lerp(0.92f, 0.96f, h), 1.00f, p));
     }
 
-    for (const auto& r : rows_) {
-        if (r.bounds.y + r.bounds.h < contentBounds_.y || r.bounds.y > contentBounds_.y + contentBounds_.h) {
-            continue;
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        const auto& r = rows_[i];
+        const auto& a = rowAnims_[i];
+        if (r.bounds.y + r.bounds.h < contentBounds_.y ||
+            r.bounds.y > contentBounds_.y + contentBounds_.h) continue;
+
+        if (a.focusT > 0.01f) {
+            drawRect({r.bounds.x - 2, r.bounds.y - 2, r.bounds.w + 4, r.bounds.h + 4},
+                     0.35f, 0.65f, 0.95f, 0.95f * a.focusT);
         }
+
         if (r.kind == RowKind::CategoryHeader) {
-            drawRect(r.bounds, r.hovered ? 0.17f : 0.13f, r.hovered ? 0.21f : 0.16f, r.hovered ? 0.28f : 0.22f, 0.90f);
+            drawRect(r.bounds,
+                     lerp(0.13f, 0.17f, a.hoverT),
+                     lerp(0.16f, 0.21f, a.hoverT),
+                     lerp(0.22f, 0.28f, a.hoverT),
+                     0.90f);
         } else {
-            drawRect(r.bounds, r.hovered ? 0.14f : 0.09f, r.hovered ? 0.16f : 0.11f, r.hovered ? 0.21f : 0.15f, 0.80f);
+            const float cr = lerp(lerp(0.09f, 0.14f, a.hoverT), 0.06f, a.pressT);
+            const float cg = lerp(lerp(0.11f, 0.16f, a.hoverT), 0.08f, a.pressT);
+            const float cb = lerp(lerp(0.15f, 0.21f, a.hoverT), 0.12f, a.pressT);
+            drawRect(r.bounds, cr, cg, cb, 0.80f);
+
             drawRect(r.valueBounds, 0.06f, 0.07f, 0.10f, 0.90f);
 
-            float frac = -1.0f;
-            if (r.kind == RowKind::BrightnessSlider) {
-                frac = std::clamp((settings_.brightness - 0.50f) / 1.30f, 0.0f, 1.0f);
-            } else if (r.kind == RowKind::FovSlider) {
-                frac = std::clamp((settings_.fovDegrees - 45.0f) / 65.0f, 0.0f, 1.0f);
-            } else if (r.kind == RowKind::SensitivitySlider) {
-                frac = std::clamp((settings_.mouseSensitivity - 0.02f) / 0.28f, 0.0f, 1.0f);
-            }
-
-            if (frac >= 0.0f) {
-                widgets::Rect fill = r.valueBounds;
-                fill.w = r.valueBounds.w * frac;
-                drawRect(fill, 0.22f, 0.45f, 0.68f, 0.75f);
+            if (r.kind == RowKind::BrightnessSlider ||
+                r.kind == RowKind::FovSlider ||
+                r.kind == RowKind::SensitivitySlider) {
+                const float frac = a.valueT;
+                if (frac > 0.001f) {
+                    widgets::Rect fill = r.valueBounds;
+                    fill.w = r.valueBounds.w * std::clamp(frac, 0.0f, 1.0f);
+                    drawRect(fill, 0.22f, 0.45f, 0.68f, 0.75f);
+                }
             }
         }
+    }
+
+    if (maxScrollY_ > 0.5f) {
+        const float trackW = std::max(4.0f, 6.0f * uiScale_);
+        widgets::Rect track{
+            contentBounds_.x + contentBounds_.w - trackW,
+            contentBounds_.y, trackW, contentBounds_.h
+        };
+        drawRect(track, 0.12f, 0.13f, 0.16f, 0.65f);
+
+        const float totalH = contentBounds_.h + maxScrollY_;
+        const float thumbH = std::max(20.0f, contentBounds_.h * (contentBounds_.h / totalH));
+        const float thumbY = contentBounds_.y + (scrollY_ / maxScrollY_) * (contentBounds_.h - thumbH);
+        drawRect({track.x, thumbY, trackW, thumbH}, 0.45f, 0.49f, 0.57f, 0.85f);
     }
 
     if (textLayoutReady_) {
         TextPushConstants tpc{};
-        tpc.rectMinNdc[0] = -1.0f;
-        tpc.rectMinNdc[1] = -1.0f;
-        tpc.rectMaxNdc[0] = 1.0f;
-        tpc.rectMaxNdc[1] = 1.0f;
+        tpc.rectMinNdc[0] = -1.0f; tpc.rectMinNdc[1] = -1.0f;
+        tpc.rectMaxNdc[0] =  1.0f; tpc.rectMaxNdc[1] =  1.0f;
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipelineLayout_, 0, 1, &textDescSet_, 0, nullptr);
-        vkCmdPushConstants(cmd, textPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(tpc), &tpc);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            textPipelineLayout_, 0, 1, &textDescSet_, 0, nullptr);
+        vkCmdPushConstants(cmd, textPipelineLayout_,
+            VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(tpc), &tpc);
         vkCmdDraw(cmd, 6, 1, 0, 0);
     }
 }

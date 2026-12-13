@@ -77,6 +77,9 @@ add_executable(VulkanGame
     ui/ui_manager.hpp
     ui/ui_manager.cpp
 
+    ui/font_renderer.hpp
+    ui/font_renderer.cpp
+
     ui/widgets/widget.hpp
     ui/widgets/panel.hpp
     ui/widgets/label.hpp

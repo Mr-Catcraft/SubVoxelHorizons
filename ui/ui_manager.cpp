@@ -68,6 +68,12 @@ bool UIManager::isSettingsMenuVisible() const {
     return false;
 }
 
+void UIManager::update(float dt) {
+    for (const auto& l : layers_) {
+        if (l) l->update(dt);
+    }
+}
+
 void UIManager::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
     for (const auto& l : layers_) {
         if (l) l->onSwapchainRecreated(format, extent);
@@ -76,7 +82,7 @@ void UIManager::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
 
 void UIManager::updateTextures(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) {
     for (const auto& l : layers_) {
-        if (l && l->isVisible()) {
+        if (l && l->wantsFrame()) {
             l->updateTexture(cmd, metrics, frameIndex);
         }
     }
@@ -84,7 +90,7 @@ void UIManager::updateTextures(VkCommandBuffer cmd, const DebugMetrics& metrics,
 
 void UIManager::render(VkCommandBuffer cmd, const DebugMetrics& metrics) {
     for (const auto& l : layers_) {
-        if (l && l->isVisible()) {
+        if (l && l->wantsFrame()) {
             l->renderInRenderPass(cmd, metrics);
         }
     }
