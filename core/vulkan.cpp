@@ -1,6 +1,7 @@
 #include "core/vulkan.hpp"
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/screens/pause_menu.hpp"
+#include "ui/screens/settings_menu.hpp"
 
 #include <iostream>
 #include <memory>
@@ -8,7 +9,8 @@
 
 namespace core {
 
-VulkanRenderer::VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t height, std::string shaderDir): window_(window), width_(width), height_(height), shaderDir_(std::move(shaderDir)) {
+VulkanRenderer::VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t height, std::string shaderDir, app::GameSettings& settings)
+    : window_(window), width_(width), height_(height), shaderDir_(std::move(shaderDir)), settings_(settings) {
     initVulkan();
 }
 
@@ -44,12 +46,7 @@ VulkanRenderer::~VulkanRenderer() {
     if (hizDownsampleDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, hizDownsampleDescPool_, nullptr);
     if (hizDownsampleDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, hizDownsampleDescLayout_, nullptr);
 
-    if (skyPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, skyPipeline_, nullptr);
-    if (skyPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr);
-
-    if (highlightPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, highlightPipeline_, nullptr);
-    if (highlightPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
-    if (highlightDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
+    destroyWorldGraphicsPipelines();
 
     if (postPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, postPipeline_, nullptr);
     if (postPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, postPipelineLayout_, nullptr);
@@ -66,15 +63,11 @@ VulkanRenderer::~VulkanRenderer() {
     if (hdrSampler_ != VK_NULL_HANDLE) vkDestroySampler(device_, hdrSampler_, nullptr);
     if (bloomSampler_ != VK_NULL_HANDLE) vkDestroySampler(device_, bloomSampler_, nullptr);
 
-    if (waterPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, waterPipeline_, nullptr);
-    if (graphicsPipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
-
     if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
     if (computePipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(device_, computePipeline_, nullptr);
     if (computePipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, computePipelineLayout_, nullptr);
     if (computeDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, computeDescPool_, nullptr);
     if (computeDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, computeDescLayout_, nullptr);
-    if (pipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
     if (worldDescPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, worldDescPool_, nullptr);
     if (worldDescLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, worldDescLayout_, nullptr);
     if (renderPass_ != VK_NULL_HANDLE) vkDestroyRenderPass(device_, renderPass_, nullptr);
@@ -99,6 +92,7 @@ void VulkanRenderer::initVulkan() {
     createUiBlurResources();
     uiManager_.addLayer(std::make_unique<ui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, hudRenderPass_, shaderDir_));
     uiManager_.addLayer(std::make_unique<ui::PauseMenu>(physicalDevice_, device_, hudRenderPass_, shaderDir_));
+    uiManager_.addLayer(std::make_unique<ui::SettingsMenu>(physicalDevice_, device_, hudRenderPass_, shaderDir_, settings_));
     uiManager_.onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
     createWorldDescriptorsAndPipeline();
     createComputeDescriptorsAndPipeline();
@@ -117,6 +111,19 @@ void VulkanRenderer::initVulkan() {
     updateMaterialTable();
     createFramebuffers();
     createSyncObjects();
+}
+
+void VulkanRenderer::applyMsaaSetting(int samples) {
+    waitIdle();
+    const VkSampleCountFlagBits resolved = resolveSupportedMsaa(samples);
+    settings_.msaaSamples = static_cast<int>(resolved);
+    if (msaaSamples_ == resolved) {
+        return;
+    }
+    msaaSamples_ = resolved;
+    recreateRenderPassAndPipelines();
+    recreateSwapchain();
+    createUiBlurResources();
 }
 
 void VulkanRenderer::waitIdle() { if (device_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device_); }

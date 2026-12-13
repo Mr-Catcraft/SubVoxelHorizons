@@ -1,8 +1,10 @@
 #include "app/camera.hpp"
+#include "app/game_settings.hpp"
 #include "core/vulkan.hpp"
 #include "platform/system_info.hpp"
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/screens/pause_menu.hpp"
+#include "ui/screens/settings_menu.hpp"
 #include "ui/ui_types.hpp"
 #include "world/raycast.hpp"
 #include "world/world.hpp"
@@ -14,10 +16,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 
@@ -28,6 +32,7 @@ struct AppContext {
     GLFWwindow* window = nullptr;
     core::VulkanRenderer* renderer = nullptr;
     app::Camera* camera = nullptr;
+    app::GameSettings* settings = nullptr;
     bool* debugVisible = nullptr;
     bool cursorCaptured = true;
     bool hasLastCursor = false;
@@ -39,6 +44,14 @@ struct AppContext {
     glm::vec2 camAngularVel{0,0};
 };
 
+bool isBindingPressed(GLFWwindow* window, const app::KeyBinding& b) {
+    if (!window) return false;
+    if (b.device == 1) {
+        return b.code >= 0 && glfwGetMouseButton(window, b.code) == GLFW_PRESS;
+    }
+    return b.code != GLFW_KEY_UNKNOWN && glfwGetKey(window, b.code) == GLFW_PRESS;
+}
+
 void setPauseState(AppContext* ctx, bool paused) {
     if (!ctx || !ctx->window) return;
     ctx->cursorCaptured = !paused;
@@ -46,7 +59,25 @@ void setPauseState(AppContext* ctx, bool paused) {
     glfwSetInputMode(ctx->window, GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
     if (ctx->renderer) {
         ctx->renderer->uiManager().setPauseMenuVisible(paused);
+        if (!paused) {
+            ctx->renderer->uiManager().setSettingsMenuVisible(false);
+        }
     }
+}
+
+void openSettingsFromPause(AppContext* ctx) {
+    if (!ctx || !ctx->renderer) return;
+    ctx->cursorCaptured = false;
+    ctx->hasLastCursor = false;
+    glfwSetInputMode(ctx->window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    ctx->renderer->uiManager().setPauseMenuVisible(false);
+    ctx->renderer->uiManager().setSettingsMenuVisible(true);
+}
+
+void returnToPauseFromSettings(AppContext* ctx) {
+    if (!ctx || !ctx->renderer) return;
+    ctx->renderer->uiManager().setSettingsMenuVisible(false);
+    ctx->renderer->uiManager().setPauseMenuVisible(true);
 }
 
 void framebufferResizeCallback(GLFWwindow* window, int width, int height) {
@@ -56,18 +87,30 @@ void framebufferResizeCallback(GLFWwindow* window, int width, int height) {
     }
 }
 
-void keyCallback(GLFWwindow* window, int key, int, int action, int) {
+void keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
     if (!ctx) return;
-    if (key == GLFW_KEY_F3 && action == GLFW_PRESS) {
-        if (ctx->debugVisible) {
+
+    if (action == GLFW_PRESS && ctx->renderer && ctx->renderer->uiManager().onKeyDown(key, mods)) {
+        return;
+    }
+
+    if (action == GLFW_PRESS && ctx->settings && ctx->cursorCaptured) {
+        const auto& f3Bind = ctx->settings->bindings[static_cast<size_t>(app::ActionId::ToggleDebugF3)];
+        if (f3Bind.device == 0 && key == f3Bind.code && ctx->debugVisible) {
             *ctx->debugVisible = !(*ctx->debugVisible);
             if (ctx->renderer) {
                 ctx->renderer->uiManager().setDebugVisible(*ctx->debugVisible);
             }
         }
     }
+
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+        const bool settingsOpen = ctx->renderer && ctx->renderer->uiManager().isSettingsMenuVisible();
+        if (settingsOpen) {
+            returnToPauseFromSettings(ctx);
+            return;
+        }
         const bool isPaused = ctx->renderer && ctx->renderer->uiManager().isPauseMenuVisible();
         setPauseState(ctx, !isPaused);
     }
@@ -92,9 +135,11 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
         return;
     }
 
-    if (action == GLFW_PRESS) {
-        if (button == GLFW_MOUSE_BUTTON_LEFT) ctx->breakRequested = true;
-        if (button == GLFW_MOUSE_BUTTON_RIGHT) ctx->placeRequested = true;
+    if (action == GLFW_PRESS && ctx->settings) {
+        const auto& breakBind = ctx->settings->bindings[static_cast<size_t>(app::ActionId::BreakBlock)];
+        const auto& placeBind = ctx->settings->bindings[static_cast<size_t>(app::ActionId::PlaceBlock)];
+        if (breakBind.device == 1 && button == breakBind.code) ctx->breakRequested = true;
+        if (placeBind.device == 1 && button == placeBind.code) ctx->placeRequested = true;
     }
 }
 
@@ -119,8 +164,9 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     const double dy = ctx->lastY - ypos;
     ctx->lastX = xpos;
     ctx->lastY = ypos;
-    ctx->camera->targetYaw += static_cast<float>(dx) * ctx->camera->sensitivity;
-    ctx->camera->targetPitch = std::clamp(ctx->camera->targetPitch + static_cast<float>(dy) * ctx->camera->sensitivity, -89.0f, 89.0f);
+    const float sens = ctx->settings ? ctx->settings->mouseSensitivity : ctx->camera->sensitivity;
+    ctx->camera->targetYaw += static_cast<float>(dx) * sens;
+    ctx->camera->targetPitch = std::clamp(ctx->camera->targetPitch + static_cast<float>(dy) * sens, -89.0f, 89.0f);
 }
 
 void scrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
@@ -152,11 +198,13 @@ int main() {
 
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
+        app::GameSettings settings{};
+
         world::World world(6);
         std::cout << "[WorldGen] Dumping biome map (512x512) to biome_map.ppm..." << std::endl;
         world::gen::dumpBiomeMapPPM(world, -256, -256, 512, 512, "biome_map.ppm");
         std::cout << "[WorldGen] Done. Open biome_map.ppm in any image viewer." << std::endl;
-        core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, platform::getShaderDirectory());
+        core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, platform::getShaderDirectory(), settings);
         renderer.uploadWorldQuads(world);
 
         ui::ProcessMonitor procMon;
@@ -164,17 +212,34 @@ int main() {
         const std::string gpuName = renderer.gpuName();
 
         app::Camera camera;
+        camera.sensitivity = settings.mouseSensitivity;
         bool debugVisible = false;
-        AppContext ctx{window, &renderer, &camera, &debugVisible, true, false, 0.0, 0.0, false, false};
+        AppContext ctx{window, &renderer, &camera, &settings, &debugVisible, true, false, 0.0, 0.0, false, false};
 
         if (auto* pauseMenu = renderer.uiManager().getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
             pauseMenu->setOnResume([&ctx]() {
                 setPauseState(&ctx, false);
             });
-            pauseMenu->setOnSettings([]() {
+            pauseMenu->setOnSettings([&ctx]() {
+                openSettingsFromPause(&ctx);
             });
             pauseMenu->setOnExit([window]() {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
+            });
+        }
+
+        if (auto* settingsMenu = renderer.uiManager().getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu)) {
+            settingsMenu->setOnBack([&ctx]() {
+                returnToPauseFromSettings(&ctx);
+            });
+            settingsMenu->setOnApplyGraphics([&ctx, &camera](bool msaaChanged) {
+                camera.sensitivity = ctx.settings->mouseSensitivity;
+                if (msaaChanged && ctx.renderer) {
+                    ctx.renderer->applyMsaaSetting(ctx.settings->msaaSamples);
+                }
+            });
+            settingsMenu->setOnApplyControls([&ctx, &camera]() {
+                camera.sensitivity = ctx.settings->mouseSensitivity;
             });
         }
 
@@ -196,6 +261,7 @@ int main() {
         glm::vec2 smoothedAngVel{0.0f, 0.0f};
 
         while (!glfwWindowShouldClose(window)) {
+            const double frameStart = glfwGetTime();
             glfwPollEvents();
 
             const double now = glfwGetTime();
@@ -214,7 +280,32 @@ int main() {
             }
 
             if (ctx.cursorCaptured) {
-                camera.update(window, dt);
+                camera.sensitivity = settings.mouseSensitivity;
+                const float lookAlpha = 1.0f - std::exp(-camera.lookSmoothing * dt);
+                camera.yaw += (camera.targetYaw - camera.yaw) * lookAlpha;
+                camera.pitch += (camera.targetPitch - camera.pitch) * lookAlpha;
+
+                const auto& fwd = settings.bindings[static_cast<size_t>(app::ActionId::MoveForward)];
+                const auto& bwd = settings.bindings[static_cast<size_t>(app::ActionId::MoveBackward)];
+                const auto& lft = settings.bindings[static_cast<size_t>(app::ActionId::MoveLeft)];
+                const auto& rgt = settings.bindings[static_cast<size_t>(app::ActionId::MoveRight)];
+                const auto& jmp = settings.bindings[static_cast<size_t>(app::ActionId::Jump)];
+                const auto& spr = settings.bindings[static_cast<size_t>(app::ActionId::Sprint)];
+
+                glm::vec3 moveDir(0.0f);
+                const glm::vec3 flatForward = glm::normalize(glm::vec3(camera.forward().x, 0.0f, camera.forward().z));
+                const glm::vec3 flatRight = glm::normalize(glm::cross(flatForward, glm::vec3(0.0f, 1.0f, 0.0f)));
+                if (isBindingPressed(window, fwd)) moveDir += flatForward;
+                if (isBindingPressed(window, bwd)) moveDir -= flatForward;
+                if (isBindingPressed(window, rgt)) moveDir += flatRight;
+                if (isBindingPressed(window, lft)) moveDir -= flatRight;
+                if (glm::length(moveDir) > 0.0001f) {
+                    moveDir = glm::normalize(moveDir);
+                }
+                const float moveSpeed = camera.maxSpeed * (isBindingPressed(window, spr) ? 1.8f : 1.0f);
+                camera.pos += moveDir * moveSpeed * dt;
+                if (isBindingPressed(window, jmp)) camera.pos.y += moveSpeed * dt;
+                if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) camera.pos.y -= moveSpeed * dt;
             } else {
                 camera.velocity = glm::vec3(0.0f);
             }
@@ -254,7 +345,7 @@ int main() {
             const VkExtent2D ext = renderer.swapchainExtent();
             const float aspect = (ext.width > 0 && ext.height > 0) ? static_cast<float>(ext.width) / static_cast<float>(ext.height) : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
             const glm::mat4 view = glm::lookAt(camera.pos, camera.pos + camera.forward(), glm::vec3(0.0f, 1.0f, 0.0f));
-            glm::mat4 proj = glm::perspective(glm::radians(65.0f), aspect, 0.1f, 500.0f);
+            glm::mat4 proj = glm::perspective(glm::radians(settings.fovDegrees), aspect, 0.1f, 500.0f);
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 
@@ -282,6 +373,15 @@ int main() {
 
             if (renderer.drawFrame(viewProj, camera.pos, smoothedAngVel, world, metrics, highlight)) {
                 world.clearPendingUpdates();
+            }
+
+            if (settings.fpsLimit > 0) {
+                const double targetFrameSec = 1.0 / static_cast<double>(settings.fpsLimit);
+                const double elapsed = glfwGetTime() - frameStart;
+                if (elapsed < targetFrameSec) {
+                    const double rem = targetFrameSec - elapsed;
+                    std::this_thread::sleep_for(std::chrono::duration<double>(rem));
+                }
             }
         }
 

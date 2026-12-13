@@ -9,6 +9,7 @@ enum class UiLayer : int {
     WorldOverlay = 0,
     DebugF3 = 10,
     PauseMenu = 20,
+    SettingsMenu = 25,
     Modal = 30
 };
 

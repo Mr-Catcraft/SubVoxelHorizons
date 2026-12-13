@@ -1,6 +1,7 @@
 #pragma once
 
 #define GLFW_INCLUDE_VULKAN
+#include "app/game_settings.hpp"
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/ui_manager.hpp"
 #include "ui/ui_types.hpp"
@@ -61,7 +62,7 @@ struct MaterialTableUbo {
 
 class VulkanRenderer {
 public:
-    VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t height, std::string shaderDir);
+    VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t height, std::string shaderDir, app::GameSettings& settings);
     ~VulkanRenderer();
 
     VulkanRenderer(const VulkanRenderer&) = delete;
@@ -78,6 +79,7 @@ public:
     );
     void waitIdle();
     void onResize(uint32_t width, uint32_t height);
+    void applyMsaaSetting(int samples);
     std::string gpuName() const;
     VkExtent2D swapchainExtent() const;
     ui::UIManager& uiManager();
@@ -94,6 +96,7 @@ private:
     uint32_t width_ = 1280;
     uint32_t height_ = 720;
     std::string shaderDir_;
+    app::GameSettings& settings_;
     bool framebufferResized_ = false;
     std::string gpuName_ = "Unknown GPU";
 
@@ -282,6 +285,9 @@ private:
     void createSurface();
     void pickPhysicalDevice();
     void createLogicalDevice();
+    VkSampleCountFlagBits resolveSupportedMsaa(int requestedSamples) const;
+    void recreateRenderPassAndPipelines();
+    void destroyWorldGraphicsPipelines();
 
     void createSwapchain();
     void createImageViews();

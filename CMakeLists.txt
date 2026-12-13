@@ -35,6 +35,7 @@ find_package(Vulkan REQUIRED)
 add_executable(VulkanGame
     main.cpp
     app/camera.hpp
+    app/game_settings.hpp
 
     core/vulkan.hpp
     core/vulkan.cpp
@@ -76,11 +77,6 @@ add_executable(VulkanGame
     ui/ui_manager.hpp
     ui/ui_manager.cpp
 
-    ui/screens/debug_f3_hud.hpp
-    ui/screens/debug_f3_hud.cpp
-    ui/screens/pause_menu.hpp
-    ui/screens/pause_menu.cpp
-
     ui/widgets/widget.hpp
     ui/widgets/panel.hpp
     ui/widgets/label.hpp
@@ -88,6 +84,13 @@ add_executable(VulkanGame
     ui/widgets/slider.hpp
     ui/widgets/scroll_view.hpp
     ui/widgets/checkbox.hpp
+
+    ui/screens/debug_f3_hud.hpp
+    ui/screens/debug_f3_hud.cpp
+    ui/screens/pause_menu.hpp
+    ui/screens/pause_menu.cpp
+    ui/screens/settings_menu.hpp
+    ui/screens/settings_menu.cpp
 
     platform/system_info.cpp
     platform/system_info.hpp

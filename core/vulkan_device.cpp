@@ -29,6 +29,29 @@ void VulkanRenderer::createSurface() {
         throw std::runtime_error("Failed to create VkSurfaceKHR");
 }
 
+VkSampleCountFlagBits VulkanRenderer::resolveSupportedMsaa(int requestedSamples) const {
+    if (physicalDevice_ == VK_NULL_HANDLE) return VK_SAMPLE_COUNT_1_BIT;
+
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &props);
+    const VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+
+    auto supports = [counts](VkSampleCountFlagBits flag) {
+        return (counts & flag) != 0;
+    };
+
+    if (requestedSamples >= 4) {
+        if (supports(VK_SAMPLE_COUNT_4_BIT)) return VK_SAMPLE_COUNT_4_BIT;
+        if (supports(VK_SAMPLE_COUNT_2_BIT)) return VK_SAMPLE_COUNT_2_BIT;
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    if (requestedSamples >= 2) {
+        if (supports(VK_SAMPLE_COUNT_2_BIT)) return VK_SAMPLE_COUNT_2_BIT;
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    return VK_SAMPLE_COUNT_1_BIT;
+}
+
 void VulkanRenderer::pickPhysicalDevice() {
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(instance_, &deviceCount, nullptr);
@@ -53,10 +76,8 @@ void VulkanRenderer::pickPhysicalDevice() {
                 vkGetPhysicalDeviceProperties(dev, &props);
                 gpuName_ = props.deviceName;
 
-                VkSampleCountFlags counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
-                if      (counts & VK_SAMPLE_COUNT_4_BIT) msaaSamples_ = VK_SAMPLE_COUNT_4_BIT;
-                else if (counts & VK_SAMPLE_COUNT_2_BIT) msaaSamples_ = VK_SAMPLE_COUNT_2_BIT;
-                else                                     msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
+                msaaSamples_ = resolveSupportedMsaa(settings_.msaaSamples);
+                settings_.msaaSamples = static_cast<int>(msaaSamples_);
 
                 uint32_t extCount = 0;
                 vkEnumerateDeviceExtensionProperties(dev, nullptr, &extCount, nullptr);
@@ -125,4 +146,4 @@ uint32_t VulkanRenderer::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFla
     throw std::runtime_error("No suitable memory type");
 }
 
-} // namespace core
+}

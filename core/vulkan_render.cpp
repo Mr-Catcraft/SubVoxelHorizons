@@ -1,5 +1,6 @@
 #include "core/vulkan.hpp"
 #include "ui/screens/pause_menu.hpp"
+#include "ui/screens/settings_menu.hpp"
 
 #include <algorithm>
 #include <array>
@@ -306,7 +307,7 @@ void VulkanRenderer::recordPost(VkCommandBuffer cmd, uint32_t imageIndex) {
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
     PostPushConstants pc{};
-    pc.params = glm::vec4(1.0f, 0.12f, 0.20f, 1.05f);
+    pc.params = glm::vec4(settings_.brightness, 0.12f, 0.20f, 1.05f);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, postPipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, postPipelineLayout_, 0, 1, &postDescSets_[currentFrame_], 0, nullptr);
     vkCmdPushConstants(cmd, postPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
@@ -361,9 +362,16 @@ void VulkanRenderer::recordCommandBuffer(
     if (now - lastHudUpdateTime_ >= 0.1) {
         uiManager_.updateTextures(cmd, metrics, currentFrame_);
         lastHudUpdateTime_ = now;
-    } else if (auto* pause = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
-        if (pause->isVisible()) {
-            pause->updateTexture(cmd, metrics, currentFrame_);
+    } else {
+        if (auto* pause = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
+            if (pause->isVisible()) {
+                pause->updateTexture(cmd, metrics, currentFrame_);
+            }
+        }
+        if (auto* settingsMenu = uiManager_.getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu)) {
+            if (settingsMenu->isVisible()) {
+                settingsMenu->updateTexture(cmd, metrics, currentFrame_);
+            }
         }
     }
 
@@ -425,8 +433,8 @@ void VulkanRenderer::recordCommandBuffer(
     vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
 
     VkViewport vp{0, 0, static_cast<float>(swapchainExtent_.width), static_cast<float>(swapchainExtent_.height), 0, 1};
-    vkCmdSetViewport(cmd, 0, 1, &vp);
     VkRect2D sc{{0, 0}, swapchainExtent_};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
     SkyPushConstants skyPc{};
@@ -520,9 +528,12 @@ void VulkanRenderer::recordCommandBuffer(
     recordPost(cmd, imageIndex);
 
     auto* pauseMenu = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu);
+    auto* settingsMenu = uiManager_.getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu);
     const bool pauseVisible = pauseMenu && pauseMenu->isVisible();
+    const bool settingsVisible = settingsMenu && settingsMenu->isVisible();
+    const bool menuOverlayActive = pauseVisible || settingsVisible;
 
-    if (pauseVisible && blurSourceImage_ != VK_NULL_HANDLE) {
+    if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE) {
         transitionImageLayoutCmd(
             cmd,
             swapchainImages_[imageIndex],
@@ -599,7 +610,7 @@ void VulkanRenderer::recordCommandBuffer(
         }
     }
 
-    if (pauseVisible && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
+    if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
         UiBlurPushConstants blurPc{};
         blurPc.params = glm::vec4(
             1.0f / static_cast<float>(std::max(1u, swapchainExtent_.width)),
@@ -612,7 +623,12 @@ void VulkanRenderer::recordCommandBuffer(
         vkCmdPushConstants(cmd, uiBlurPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(blurPc), &blurPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);
 
-        pauseMenu->renderInRenderPass(cmd, metrics);
+        if (pauseVisible) {
+            pauseMenu->renderInRenderPass(cmd, metrics);
+        }
+        if (settingsVisible) {
+            settingsMenu->renderInRenderPass(cmd, metrics);
+        }
     }
 
     vkCmdEndRenderPass(cmd);

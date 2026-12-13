@@ -6,6 +6,36 @@
 
 namespace core {
 
+void VulkanRenderer::recreateRenderPassAndPipelines() {
+    destroyWorldGraphicsPipelines();
+    if (postPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device_, postPipeline_, nullptr);
+        postPipeline_ = VK_NULL_HANDLE;
+    }
+    if (postPipelineLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, postPipelineLayout_, nullptr);
+        postPipelineLayout_ = VK_NULL_HANDLE;
+    }
+    if (renderPass_ != VK_NULL_HANDLE) {
+        vkDestroyRenderPass(device_, renderPass_, nullptr);
+        renderPass_ = VK_NULL_HANDLE;
+    }
+    if (postRenderPass_ != VK_NULL_HANDLE) {
+        vkDestroyRenderPass(device_, postRenderPass_, nullptr);
+        postRenderPass_ = VK_NULL_HANDLE;
+    }
+    if (hudRenderPass_ != VK_NULL_HANDLE) {
+        vkDestroyRenderPass(device_, hudRenderPass_, nullptr);
+        hudRenderPass_ = VK_NULL_HANDLE;
+    }
+
+    createRenderPass();
+    createWorldDescriptorsAndPipeline();
+    createSkyPipeline();
+    createHighlightPipeline();
+    createPostPipeline();
+}
+
 void VulkanRenderer::createSwapchain() {
     VkSurfaceCapabilitiesKHR caps{};
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice_, surface_, &caps);

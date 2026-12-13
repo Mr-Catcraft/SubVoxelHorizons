@@ -55,6 +55,19 @@ bool UIManager::isPauseMenuVisible() const {
     return false;
 }
 
+void UIManager::setSettingsMenuVisible(bool visible) {
+    if (auto* l = findLayer(UiLayer::SettingsMenu)) {
+        l->setVisible(visible);
+    }
+}
+
+bool UIManager::isSettingsMenuVisible() const {
+    if (const auto* l = findLayer(UiLayer::SettingsMenu)) {
+        return l->isVisible();
+    }
+    return false;
+}
+
 void UIManager::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
     for (const auto& l : layers_) {
         if (l) l->onSwapchainRecreated(format, extent);
@@ -75,6 +88,15 @@ void UIManager::render(VkCommandBuffer cmd, const DebugMetrics& metrics) {
             l->renderInRenderPass(cmd, metrics);
         }
     }
+}
+
+bool UIManager::onKeyDown(int key, int mods) {
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        if (*it && (*it)->isVisible() && (*it)->onKeyDown(key, mods)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool UIManager::onMouseMove(float mx, float my) {

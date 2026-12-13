@@ -27,33 +27,72 @@ VkShaderModule VulkanRenderer::createShaderModule(const std::vector<char>& code)
     return module;
 }
 
+void VulkanRenderer::destroyWorldGraphicsPipelines() {
+    if (highlightPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device_, highlightPipeline_, nullptr);
+        highlightPipeline_ = VK_NULL_HANDLE;
+    }
+    if (highlightPipelineLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, highlightPipelineLayout_, nullptr);
+        highlightPipelineLayout_ = VK_NULL_HANDLE;
+    }
+    if (highlightDescLayout_ != VK_NULL_HANDLE) {
+        vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
+        highlightDescLayout_ = VK_NULL_HANDLE;
+    }
+
+    if (skyPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device_, skyPipeline_, nullptr);
+        skyPipeline_ = VK_NULL_HANDLE;
+    }
+    if (skyPipelineLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr);
+        skyPipelineLayout_ = VK_NULL_HANDLE;
+    }
+
+    if (waterPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device_, waterPipeline_, nullptr);
+        waterPipeline_ = VK_NULL_HANDLE;
+    }
+    if (graphicsPipeline_ != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device_, graphicsPipeline_, nullptr);
+        graphicsPipeline_ = VK_NULL_HANDLE;
+    }
+    if (pipelineLayout_ != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
+        pipelineLayout_ = VK_NULL_HANDLE;
+    }
+}
+
 void VulkanRenderer::createWorldDescriptorsAndPipeline() {
-    std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
-    bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-    bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+    if (worldDescLayout_ == VK_NULL_HANDLE) {
+        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+        bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
 
-    VkDescriptorSetLayoutCreateInfo setLayoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    setLayoutInfo.bindingCount = 3;
-    setLayoutInfo.pBindings = bindings.data();
-    vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &worldDescLayout_);
+        VkDescriptorSetLayoutCreateInfo setLayoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        setLayoutInfo.bindingCount = 3;
+        setLayoutInfo.pBindings = bindings.data();
+        vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &worldDescLayout_);
 
-    std::array<VkDescriptorPoolSize, 2> poolSizes{};
-    poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * MAX_FRAMES_IN_FLIGHT};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, MAX_FRAMES_IN_FLIGHT};
-    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT;
-    poolInfo.poolSizeCount = 2;
-    poolInfo.pPoolSizes = poolSizes.data();
-    vkCreateDescriptorPool(device_, &poolInfo, nullptr, &worldDescPool_);
+        std::array<VkDescriptorPoolSize, 2> poolSizes{};
+        poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * MAX_FRAMES_IN_FLIGHT};
+        poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, MAX_FRAMES_IN_FLIGHT};
+        VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT;
+        poolInfo.poolSizeCount = 2;
+        poolInfo.pPoolSizes = poolSizes.data();
+        vkCreateDescriptorPool(device_, &poolInfo, nullptr, &worldDescPool_);
 
-    std::vector<VkDescriptorSetLayout> worldLayouts(MAX_FRAMES_IN_FLIGHT, worldDescLayout_);
-    worldDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
-    VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    allocInfo.descriptorPool = worldDescPool_;
-    allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
-    allocInfo.pSetLayouts = worldLayouts.data();
-    vkAllocateDescriptorSets(device_, &allocInfo, worldDescSets_.data());
+        std::vector<VkDescriptorSetLayout> worldLayouts(MAX_FRAMES_IN_FLIGHT, worldDescLayout_);
+        worldDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
+        VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocInfo.descriptorPool = worldDescPool_;
+        allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+        allocInfo.pSetLayouts = worldLayouts.data();
+        vkAllocateDescriptorSets(device_, &allocInfo, worldDescSets_.data());
+    }
 
     auto vertModule = createShaderModule(readBinaryFile(shaderDir_ + "/cube.vert.spv"));
     auto fragModule = createShaderModule(readBinaryFile(shaderDir_ + "/cube.frag.spv"));
@@ -128,6 +167,7 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
 
     vkDestroyShaderModule(device_, vertModule, nullptr);
     vkDestroyShaderModule(device_, fragModule, nullptr);
+    updateWorldDescriptors();
 }
 
 void VulkanRenderer::createComputeDescriptorsAndPipeline() {
@@ -352,26 +392,28 @@ void VulkanRenderer::createHighlightPipeline() {
 }
 
 void VulkanRenderer::createPostPipeline() {
-    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
-    bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    bindings[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    if (postDescLayout_ == VK_NULL_HANDLE) {
+        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+        bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        bindings[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 
-    VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 2; lci.pBindings = bindings.data();
-    vkCreateDescriptorSetLayout(device_, &lci, nullptr, &postDescLayout_);
+        VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        lci.bindingCount = 2; lci.pBindings = bindings.data();
+        vkCreateDescriptorSetLayout(device_, &lci, nullptr, &postDescLayout_);
 
-    VkDescriptorPoolSize ps[1] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * MAX_FRAMES_IN_FLIGHT}};
-    VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pci.maxSets = MAX_FRAMES_IN_FLIGHT; pci.poolSizeCount = 1; pci.pPoolSizes = ps;
-    vkCreateDescriptorPool(device_, &pci, nullptr, &postDescPool_);
+        VkDescriptorPoolSize ps[1] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * MAX_FRAMES_IN_FLIGHT}};
+        VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pci.maxSets = MAX_FRAMES_IN_FLIGHT; pci.poolSizeCount = 1; pci.pPoolSizes = ps;
+        vkCreateDescriptorPool(device_, &pci, nullptr, &postDescPool_);
 
-    std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, postDescLayout_);
-    postDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
-    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    ai.descriptorPool = postDescPool_;
-    ai.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
-    ai.pSetLayouts = layouts.data();
-    vkAllocateDescriptorSets(device_, &ai, postDescSets_.data());
+        std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, postDescLayout_);
+        postDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = postDescPool_;
+        ai.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
+        ai.pSetLayouts = layouts.data();
+        vkAllocateDescriptorSets(device_, &ai, postDescSets_.data());
+    }
 
     VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PostPushConstants)};
     VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -416,6 +458,7 @@ void VulkanRenderer::createPostPipeline() {
 
     vkDestroyShaderModule(device_, vert, nullptr);
     vkDestroyShaderModule(device_, frag, nullptr);
+    updatePostDescriptors();
 }
 
 void VulkanRenderer::createBloomPipelines() {
