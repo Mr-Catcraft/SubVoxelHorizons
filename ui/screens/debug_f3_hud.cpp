@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -139,6 +138,8 @@ std::string buildMetricsSignature(const DebugMetrics& m) {
             << "|" << m.visibleChunks << "/" << m.totalChunks
             << "|" << m.renderedQuads << "/" << m.totalWorldQuads
             << "|" << m.renderedTriangles << "|" << m.drawCalls
+            << "|" << m.renderedVertices
+            << "|" << m.stageName
             << "|" << m.currentBiome;
     }
     return oss.str();
@@ -156,9 +157,11 @@ std::vector<std::string> buildHudLines(const DebugMetrics& metrics) {
     if (metrics.visible) {
         lines.push_back("RES: " + std::to_string(metrics.width) + "X" + std::to_string(metrics.height));
         lines.push_back("BIOME: " + metrics.currentBiome);
+        lines.push_back("STAGE: " + metrics.stageName);
         lines.push_back("CHUNKS: " + std::to_string(metrics.visibleChunks) + "/" + std::to_string(metrics.totalChunks));
         lines.push_back("QUADS: " + std::to_string(metrics.renderedQuads) + "/" + std::to_string(metrics.totalWorldQuads));
-        lines.push_back("TRIS: " + std::to_string(metrics.renderedTriangles) + " | DRAWS: " + std::to_string(metrics.drawCalls));
+        lines.push_back("TRIS: " + std::to_string(metrics.renderedTriangles) + " | VERTS: " + std::to_string(metrics.renderedVertices));
+        lines.push_back("DRAWS: " + std::to_string(metrics.drawCalls));
         lines.push_back("GPU: " + metrics.gpuName + " (" + std::to_string(metrics.processVramMb) + " MB)");
         {
             std::ostringstream oss;
@@ -689,108 +692,6 @@ void DebugHud::destroyStagingBuffer() {
     }
 }
 
-DebugHud::GlyphBitmap DebugHud::glyphForChar(char c) {
-    switch (std::toupper(static_cast<unsigned char>(c))) {
-        case '0': return {{0x3C, 0x66, 0x6E, 0x76, 0x66, 0x66, 0x3C, 0x00}};
-        case '1': return {{0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00}};
-        case '2': return {{0x3C, 0x66, 0x06, 0x1C, 0x30, 0x60, 0x7E, 0x00}};
-        case '3': return {{0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00}};
-        case '4': return {{0x0C, 0x1C, 0x3C, 0x6C, 0x7E, 0x0C, 0x0C, 0x00}};
-        case '5': return {{0x7E, 0x60, 0x7C, 0x06, 0x06, 0x66, 0x3C, 0x00}};
-        case '6': return {{0x1C, 0x30, 0x60, 0x7C, 0x66, 0x66, 0x3C, 0x00}};
-        case '7': return {{0x7E, 0x66, 0x0C, 0x18, 0x18, 0x18, 0x18, 0x00}};
-        case '8': return {{0x3C, 0x66, 0x66, 0x3C, 0x66, 0x66, 0x3C, 0x00}};
-        case '9': return {{0x3C, 0x66, 0x66, 0x3E, 0x06, 0x0C, 0x38, 0x00}};
-        case 'A': return {{0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00}};
-        case 'B': return {{0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
-        case 'C': return {{0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00}};
-        case 'D': return {{0x78, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0x78, 0x00}};
-        case 'E': return {{0x7E, 0x60, 0x60, 0x78, 0x60, 0x60, 0x7E, 0x00}};
-        case 'F': return {{0x7E, 0x60, 0x60, 0x78, 0x60, 0x60, 0x60, 0x00}};
-        case 'G': return {{0x3C, 0x66, 0x60, 0x6E, 0x66, 0x66, 0x3E, 0x00}};
-        case 'H': return {{0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00}};
-        case 'I': return {{0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00}};
-        case 'J': return {{0x1E, 0x0C, 0x0C, 0x0C, 0x6C, 0x6C, 0x38, 0x00}};
-        case 'K': return {{0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00}};
-        case 'L': return {{0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00}};
-        case 'M': return {{0x63, 0x77, 0x7F, 0x6B, 0x63, 0x63, 0x63, 0x00}};
-        case 'N': return {{0x66, 0x76, 0x7E, 0x7E, 0x6E, 0x66, 0x66, 0x00}};
-        case 'O': return {{0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00}};
-        case 'P': return {{0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00}};
-        case 'Q': return {{0x3C, 0x66, 0x66, 0x66, 0x6A, 0x6C, 0x36, 0x00}};
-        case 'R': return {{0x7C, 0x66, 0x66, 0x7C, 0x6C, 0x66, 0x66, 0x00}};
-        case 'S': return {{0x3E, 0x60, 0x60, 0x3C, 0x06, 0x06, 0x7C, 0x00}};
-        case 'T': return {{0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00}};
-        case 'U': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00}};
-        case 'V': return {{0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x18, 0x00}};
-        case 'W': return {{0x63, 0x63, 0x63, 0x6B, 0x7F, 0x77, 0x63, 0x00}};
-        case 'X': return {{0x66, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x66, 0x00}};
-        case 'Y': return {{0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x18, 0x00}};
-        case 'Z': return {{0x7E, 0x06, 0x0C, 0x18, 0x30, 0x60, 0x7E, 0x00}};
-        case ':': return {{0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00, 0x00}};
-        case '.': return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00}};
-        case ',': return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x30}};
-        case '-': return {{0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00}};
-        case '+': return {{0x00, 0x18, 0x18, 0x7E, 0x18, 0x18, 0x00, 0x00}};
-        case '/': return {{0x02, 0x06, 0x0C, 0x18, 0x30, 0x60, 0x40, 0x00}};
-        case '%': return {{0x62, 0x64, 0x08, 0x10, 0x26, 0x46, 0x00, 0x00}};
-        case '(': return {{0x0C, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0C, 0x00}};
-        case ')': return {{0x30, 0x18, 0x0C, 0x0C, 0x0C, 0x18, 0x30, 0x00}};
-        case '[': return {{0x3C, 0x30, 0x30, 0x30, 0x30, 0x30, 0x3C, 0x00}};
-        case ']': return {{0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3C, 0x00}};
-        case '|': return {{0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00}};
-        case '>': return {{0x60, 0x30, 0x18, 0x0C, 0x18, 0x30, 0x60, 0x00}};
-        case ' ':
-        default: return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}};
-    }
-}
-
-void DebugHud::drawChar(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    char c,
-    uint32_t fgColor
-) {
-    const GlyphBitmap glyph = glyphForChar(c);
-    for (int row = 0; row < 8; ++row) {
-        for (int col = 0; col < 8; ++col) {
-            if (((glyph.rows[row] >> (7 - col)) & 1u) != 0) {
-                const int x0 = std::max(0, x + col * scale);
-                const int y0 = std::max(0, y + row * scale);
-                const int x1 = std::min(static_cast<int>(imgW), x + (col + 1) * scale);
-                const int y1 = std::min(static_cast<int>(imgH), y + (row + 1) * scale);
-                for (int py = y0; py < y1; ++py) {
-                    const size_t rowOffset = static_cast<size_t>(py) * imgW;
-                    for (int px = x0; px < x1; ++px) {
-                        pixels[rowOffset + static_cast<size_t>(px)] = fgColor;
-                    }
-                }
-            }
-        }
-    }
-}
-
-void DebugHud::drawString(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    const std::string& text,
-    uint32_t fgColor
-) {
-    int cursorX = x;
-    for (char c : text) {
-        drawChar(pixels, imgW, imgH, cursorX, y, scale, c, fgColor);
-        cursorX += 8 * scale;
-    }
-}
-
 void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) {
     if (extent_.width == 0 || extent_.height == 0) {
         return;
@@ -803,14 +704,14 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
     const std::vector<std::string> lines = buildHudLines(metrics);
     cachedLines_ = lines;
 
-    size_t maxChars = 0;
+    int maxLineWidth = 0;
     for (const auto& s : lines) {
-        maxChars = std::max(maxChars, s.size());
+        maxLineWidth = std::max(maxLineWidth, font::measureStringWidth(s, scale));
     }
 
     const int boxX = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
     const int boxY = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
-    const int boxW = static_cast<int>(maxChars) * 8 * scale + pad * 2;
+    const int boxW = maxLineWidth + pad * 2;
     const int boxH = static_cast<int>(lines.size()) * lineHeight + pad * 2 - 2;
 
     if (boxW <= 0 || boxH <= 0 || boxX >= static_cast<int>(extent_.width) || boxY >= static_cast<int>(extent_.height)) {
@@ -839,7 +740,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
     for (size_t i = 0; i < lines.size(); ++i) {
         const int ty = pad + static_cast<int>(i) * lineHeight;
         const uint32_t col = (i == 0) ? accentCol : fgCol;
-        drawString(pixels, uw, uh, pad, ty, scale, lines[i], col);
+        font::drawString(pixels, uw, uh, pad, ty, scale, lines[i], col);
     }
 
     std::memcpy(stagingMapped_[frameIndex], pixels.data(), static_cast<size_t>(regionBytes));
@@ -936,14 +837,14 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
     const int pad = std::max(3, static_cast<int>(std::round(6.0f * uiScale_)));
     const std::vector<std::string> lines = cachedLines_.empty() ? buildHudLines(metrics) : cachedLines_;
 
-    size_t maxChars = 0;
+    int maxLineWidth = 0;
     for (const auto& s : lines) {
-        maxChars = std::max(maxChars, s.size());
+        maxLineWidth = std::max(maxLineWidth, font::measureStringWidth(s, scale));
     }
 
     const int boxX = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
     const int boxY = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
-    const int boxW = static_cast<int>(maxChars) * 8 * scale + pad * 2;
+    const int boxW = maxLineWidth + pad * 2;
     const int boxH = static_cast<int>(lines.size()) * lineHeight + pad * 2 - 2;
 
     if (boxW <= 0 || boxH <= 0 || boxX >= static_cast<int>(extent_.width) || boxY >= static_cast<int>(extent_.height)) {

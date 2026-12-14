@@ -75,6 +75,7 @@ void PauseMenu::setVisible(bool visible) {
         visible_ = visible;
         if (visible_) {
             focusedButton_ = 0;
+            enterT_ = 0.0f;
         } else {
             for (auto& b : buttons_) {
                 b.hovered = false;
@@ -87,16 +88,25 @@ void PauseMenu::setVisible(bool visible) {
 
 void PauseMenu::update(float dt) {
     if (extent_.width == 0 || extent_.height == 0) return;
+    globalTime_ += dt;
 
     const float targetA = visible_ ? 1.0f : 0.0f;
     const float k = std::min(1.0f, 14.0f * dt);
     currentAlpha_ += (targetA - currentAlpha_) * k;
     if (std::abs(currentAlpha_ - targetA) < 0.002f) currentAlpha_ = targetA;
 
+    if (visible_) {
+        enterT_ += dt;
+    } else {
+        enterT_ = 0.0f;
+    }
+
     for (size_t i = 0; i < buttons_.size(); ++i) {
         const bool isFocused = (focusedButton_ == static_cast<int>(i));
         const float th = (buttons_[i].hovered || isFocused) ? 1.0f : 0.0f;
         buttonHoverAnim_[i] += (th - buttonHoverAnim_[i]) * std::min(1.0f, 18.0f * dt);
+        const float tp = buttons_[i].pressed ? 1.0f : 0.0f;
+        buttonPressAnim_[i] += (tp - buttonPressAnim_[i]) * std::min(1.0f, 28.0f * dt);
     }
 }
 
@@ -602,9 +612,9 @@ void PauseMenu::destroyTextImage() {
 }
 
 void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t frameIndex) {
-    if (!visible_ || extent_.width == 0 || extent_.height == 0 || !dirty_) {
-        return;
-    }
+    if (extent_.width == 0 || extent_.height == 0) return;
+    if (!visible_ && currentAlpha_ < 0.02f) return;
+    if (!dirty_) return;
 
     layoutWidgets();
 
@@ -620,18 +630,20 @@ void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t
     std::vector<uint32_t> pixels(static_cast<size_t>(regionPixels), transparentCol);
 
     const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
-    const uint32_t textCol = packColor(swapchainFormat_, 245, 248, 252, 255);
-    const uint32_t accentCol = packColor(swapchainFormat_, 120, 200, 255, 255);
 
     for (size_t i = 0; i < buttons_.size(); ++i) {
         const auto& btn = buttons_[i];
         if (!btn.visible) continue;
+
         const int tw = font::measureStringWidth(btn.text, scale);
         const int th = 8 * scale;
         const int tx = static_cast<int>(std::round(btn.bounds.x + (btn.bounds.w - static_cast<float>(tw)) * 0.5f));
         const int ty = static_cast<int>(std::round(btn.bounds.y + (btn.bounds.h - static_cast<float>(th)) * 0.5f));
 
-        const uint32_t col = (focusedButton_ == static_cast<int>(i)) ? accentCol : textCol;
+        const uint32_t col = (focusedButton_ == static_cast<int>(i))
+            ? packColor(swapchainFormat_, 120, 200, 255, 255)
+            : packColor(swapchainFormat_, 245, 248, 252, 255);
+
         font::drawString(pixels, uw, uh, tx, ty, scale, btn.text, col);
     }
 
@@ -670,14 +682,7 @@ void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t
     copyRegion.imageOffset = {0, 0, 0};
     copyRegion.imageExtent = {uw, uh, 1};
 
-    vkCmdCopyBufferToImage(
-        cmd,
-        stagingBuffer_[frameIndex],
-        textImage_,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1,
-        &copyRegion
-    );
+    vkCmdCopyBufferToImage(cmd, stagingBuffer_[frameIndex], textImage_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 
     VkImageMemoryBarrier toShader{};
     toShader.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -694,12 +699,7 @@ void PauseMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t
     toShader.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     toShader.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-    vkCmdPipelineBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &toShader
-    );
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShader);
 
     textLayoutReady_ = true;
     dirty_ = false;
@@ -726,41 +726,46 @@ void PauseMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
         pc.rectMinNdc[0] = n[0]; pc.rectMinNdc[1] = n[1];
         pc.rectMaxNdc[0] = n[2]; pc.rectMaxNdc[1] = n[3];
         pc.bgColor[0] = cr; pc.bgColor[1] = cg; pc.bgColor[2] = cb; pc.bgColor[3] = ca;
-        vkCmdPushConstants(cmd, bgPipelineLayout_,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+        vkCmdPushConstants(cmd, bgPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
         vkCmdDraw(cmd, 6, 1, 0, 0);
     };
     auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bgPipeline_);
 
-    if (currentAlpha_ > 0.001f) {
-        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * currentAlpha_);
+    const float pa = std::clamp(currentAlpha_, 0.0f, 1.0f);
+
+    if (pa > 0.001f) {
+        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * pa);
     }
     if (!visible_) return;
 
-    drawRect({panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2},
-             0.20f, 0.30f, 0.45f, 0.85f);
-    drawRect(panelBounds_, 0.06f, 0.07f, 0.10f, 0.86f);
+    drawRect({panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2}, 0.20f, 0.30f, 0.45f, 0.85f * pa);
+    drawRect(panelBounds_, 0.06f, 0.07f, 0.10f, 0.86f * pa);
+
+    const float focusPulse = 0.88f + 0.12f * std::sin(globalTime_ * 6.0f);
 
     for (size_t i = 0; i < buttons_.size(); ++i) {
         const auto& btn = buttons_[i];
         if (!btn.visible) continue;
 
+        const float pressOff = buttonPressAnim_[i] * 3.0f * uiScale_;
+        widgets::Rect br = btn.bounds;
+        br.y += pressOff;
+
         if (focusedButton_ == static_cast<int>(i)) {
-            drawRect({btn.bounds.x - 2, btn.bounds.y - 2, btn.bounds.w + 4, btn.bounds.h + 4},
-                     0.35f, 0.65f, 0.95f, 0.95f);
+            drawRect({br.x - 2, br.y - 2, br.w + 4, br.h + 4}, 0.35f, 0.65f, 0.95f, 0.95f * pa * focusPulse);
         }
 
         const float h = buttonHoverAnim_[i];
-        const float p = btn.pressed ? 1.0f : 0.0f;
+        const float p = buttonPressAnim_[i];
 
         const float nr = lerp(lerp(btn.normalColor.r, btn.hoverColor.r, h), btn.pressedColor.r, p);
         const float ng = lerp(lerp(btn.normalColor.g, btn.hoverColor.g, h), btn.pressedColor.g, p);
         const float nb = lerp(lerp(btn.normalColor.b, btn.hoverColor.b, h), btn.pressedColor.b, p);
         const float na = lerp(lerp(btn.normalColor.a, btn.hoverColor.a, h), btn.pressedColor.a, p);
 
-        drawRect(btn.bounds, nr, ng, nb, na);
+        drawRect(br, nr, ng, nb, na * pa);
     }
 
     if (textLayoutReady_) {

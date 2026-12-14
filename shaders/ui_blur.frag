@@ -14,22 +14,21 @@ void main() {
     float radius = pc.params.z;
     float darken = pc.params.w;
 
-    vec3 sum = vec3(0.0);
-    float totalWeight = 0.0;
+    const float w0 = 0.0545;
+    const float w1 = 0.2442;
+    const float w2 = 0.4026;
 
-    for (int y = -4; y <= 4; ++y) {
-        for (int x = -4; x <= 4; ++x) {
-            float fx = float(x);
-            float fy = float(y);
-            float dist2 = fx * fx + fy * fy;
-            float w = exp(-dist2 / (2.0 * radius * radius));
-            vec2 offset = vec2(fx, fy) * texel * radius;
-            sum += texture(uSceneTex, clamp(vUv + offset, vec2(0.001), vec2(0.999))).rgb * w;
-            totalWeight += w;
+    vec3 sum = vec3(0.0);
+
+    for (int y = -2; y <= 2; ++y) {
+        float wy = (y == 0) ? w2 : ((y == 1 || y == -1) ? w1 : w0);
+        for (int x = -2; x <= 2; ++x) {
+            float wx = (x == 0) ? w2 : ((x == 1 || x == -1) ? w1 : w0);
+            vec2 offset = vec2(float(x), float(y)) * texel * radius;
+            sum += texture(uSceneTex, vUv + offset).rgb * (wx * wy);
         }
     }
 
-    vec3 blurred = sum / max(totalWeight, 0.0001);
-    blurred *= (1.0 - darken);
+    vec3 blurred = sum * (1.0 - darken);
     outColor = vec4(blurred, 1.0);
 }

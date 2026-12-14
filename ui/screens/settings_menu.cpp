@@ -229,6 +229,7 @@ void SettingsMenu::setVisible(bool visible) {
                 r.dragging = false;
             }
         } else {
+            enterT_ = 0.0f;
             dirty_ = true;
         }
     }
@@ -242,6 +243,12 @@ void SettingsMenu::update(float dt) {
     const float k = std::min(1.0f, 14.0f * dt);
     currentAlpha_ += (targetA - currentAlpha_) * k;
     if (std::abs(currentAlpha_ - targetA) < 0.002f) currentAlpha_ = targetA;
+
+    if (visible_) {
+        enterT_ += dt;
+    } else {
+        enterT_ = 0.0f;
+    }
 
     if (listeningAction_.has_value()) {
         const float elapsed = globalTime_ - rebindStartTime_;
@@ -643,6 +650,7 @@ bool SettingsMenu::onMouseUp(float mx, float my, int button) {
                 scrollY_ = 0.0f;
                 listeningAction_.reset();
                 focusedRow_ = -1;
+                enterT_ = 0.0f;
                 rebuildRows();
             }
             return true;
@@ -1123,9 +1131,9 @@ void SettingsMenu::destroyTextImage() {
 }
 
 void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t frameIndex) {
-    if (!visible_ || extent_.width == 0 || extent_.height == 0 || !dirty_) {
-        return;
-    }
+    if (extent_.width == 0 || extent_.height == 0) return;
+    if (!visible_ && currentAlpha_ < 0.02f) return;
+    if (!dirty_) return;
 
     layoutWidgets();
 
@@ -1141,10 +1149,10 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     std::vector<uint32_t> pixels(static_cast<size_t>(regionPixels), transparentCol);
 
     const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
-    const uint32_t textCol = packColor(swapchainFormat_, 245, 248, 252, 255);
-    const uint32_t mutedCol = packColor(swapchainFormat_, 170, 185, 205, 255);
-    const uint32_t accentCol = packColor(swapchainFormat_, 120, 200, 255, 255);
-    const uint32_t goldCol = packColor(swapchainFormat_, 255, 215, 0, 255);
+
+    auto packRgba = [&](uint8_t r, uint8_t g, uint8_t b) -> uint32_t {
+        return packColor(swapchainFormat_, r, g, b, 255);
+    };
 
     for (size_t i = 0; i < tabButtons_.size(); ++i) {
         const auto& t = tabButtons_[i];
@@ -1153,7 +1161,8 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
         const int th = 8 * scale;
         const int tx = static_cast<int>(std::round(t.bounds.x + (t.bounds.w - static_cast<float>(tw)) * 0.5f));
         const int ty = static_cast<int>(std::round(t.bounds.y + (t.bounds.h - static_cast<float>(th)) * 0.5f));
-        font::drawString(pixels, uw, uh, tx, ty, scale, t.text, isActive ? accentCol : textCol);
+        const uint32_t col = isActive ? packRgba(120, 200, 255) : packRgba(245, 248, 252);
+        font::drawString(pixels, uw, uh, tx, ty, scale, t.text, col);
     }
 
     {
@@ -1161,7 +1170,7 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
         const int th = 8 * scale;
         const int tx = static_cast<int>(std::round(backButton_.bounds.x + (backButton_.bounds.w - static_cast<float>(tw)) * 0.5f));
         const int ty = static_cast<int>(std::round(backButton_.bounds.y + (backButton_.bounds.h - static_cast<float>(th)) * 0.5f));
-        font::drawString(pixels, uw, uh, tx, ty, scale, backButton_.text, textCol);
+        font::drawString(pixels, uw, uh, tx, ty, scale, backButton_.text, packRgba(245, 248, 252));
     }
 
     for (size_t i = 0; i < rows_.size(); ++i) {
@@ -1175,24 +1184,26 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
         const int lx = static_cast<int>(std::round(r.bounds.x + 12.0f * uiScale_));
 
         if (r.kind == RowKind::CategoryHeader) {
-            font::drawString(pixels, uw, uh, lx, ty, scale, r.label, isFocused ? goldCol : accentCol);
+            const uint32_t col = isFocused ? packRgba(255, 215, 0) : packRgba(120, 200, 255);
+            font::drawString(pixels, uw, uh, lx, ty, scale, r.label, col);
             const std::string tag = rowValueText(r);
             const int rw = font::measureStringWidth(tag, scale);
             const int rx = static_cast<int>(std::round(r.bounds.x + r.bounds.w - static_cast<float>(rw) - 12.0f * uiScale_));
-            font::drawString(pixels, uw, uh, rx, ty, scale, tag, isFocused ? goldCol : accentCol);
+            font::drawString(pixels, uw, uh, rx, ty, scale, tag, col);
         } else {
-            font::drawString(pixels, uw, uh, lx, ty, scale, r.label, isFocused ? goldCol : textCol);
+            const uint32_t labelCol = isFocused ? packRgba(255, 215, 0) : packRgba(245, 248, 252);
+            font::drawString(pixels, uw, uh, lx, ty, scale, r.label, labelCol);
+
             const std::string val = rowValueText(r);
             const int vw = font::measureStringWidth(val, scale);
-
             int vx = static_cast<int>(std::round(r.valueBounds.x + (r.valueBounds.w - static_cast<float>(vw)) * 0.5f));
             if (vx < static_cast<int>(r.valueBounds.x)) {
                 vx = static_cast<int>(r.valueBounds.x);
             }
 
-            const uint32_t vc = (listeningAction_.has_value() && r.kind == RowKind::KeyRebind && *listeningAction_ == r.action)
-                ? accentCol
-                : (isFocused ? goldCol : mutedCol);
+            const bool isListening = listeningAction_.has_value() && r.kind == RowKind::KeyRebind && *listeningAction_ == r.action;
+
+            const uint32_t vc = isListening ? packRgba(120, 200, 255) : (isFocused ? packRgba(255, 215, 0) : packRgba(170, 185, 205));
             font::drawString(pixels, uw, uh, vx, ty, scale, val, vc);
         }
     }
@@ -1214,12 +1225,7 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     toDst.srcAccessMask = textLayoutReady_ ? VK_ACCESS_SHADER_READ_BIT : 0;
     toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-    vkCmdPipelineBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &toDst
-    );
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
 
     VkBufferImageCopy copyRegion{};
     copyRegion.bufferOffset = 0;
@@ -1232,14 +1238,7 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     copyRegion.imageOffset = {0, 0, 0};
     copyRegion.imageExtent = {uw, uh, 1};
 
-    vkCmdCopyBufferToImage(
-        cmd,
-        stagingBuffer_[frameIndex],
-        textImage_,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1,
-        &copyRegion
-    );
+    vkCmdCopyBufferToImage(cmd, stagingBuffer_[frameIndex], textImage_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 
     VkImageMemoryBarrier toShader{};
     toShader.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1256,12 +1255,7 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     toShader.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     toShader.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-    vkCmdPipelineBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        0, 0, nullptr, 0, nullptr, 1, &toShader
-    );
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShader);
 
     textLayoutReady_ = true;
     dirty_ = false;
@@ -1291,73 +1285,61 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
         pc.rectMinNdc[0] = n[0]; pc.rectMinNdc[1] = n[1];
         pc.rectMaxNdc[0] = n[2]; pc.rectMaxNdc[1] = n[3];
         pc.bgColor[0] = cr; pc.bgColor[1] = cg; pc.bgColor[2] = cb; pc.bgColor[3] = ca;
-        vkCmdPushConstants(cmd, bgPipelineLayout_,
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+        vkCmdPushConstants(cmd, bgPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
         vkCmdDraw(cmd, 6, 1, 0, 0);
     };
     auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bgPipeline_);
 
-    if (currentAlpha_ > 0.001f) {
-        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * currentAlpha_);
+    const float pa = std::clamp(currentAlpha_, 0.0f, 1.0f);
+
+    if (pa > 0.001f) {
+        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * pa);
     }
     if (!visible_) return;
 
     drawRect({panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2},
-             0.20f, 0.35f, 0.55f, 0.85f);
-    drawRect(panelBounds_, 0.05f, 0.06f, 0.09f, 0.86f);
+             0.20f, 0.35f, 0.55f, 0.85f * pa);
+    drawRect(panelBounds_, 0.05f, 0.06f, 0.09f, 0.86f * pa);
 
     for (size_t i = 0; i < tabButtons_.size(); ++i) {
         const auto& t = tabButtons_[i];
-        const bool isActive = (i == 0 && activeTab_ == TabId::Graphics) ||
-                              (i == 1 && activeTab_ == TabId::Controls);
-        if (isActive) {
-            drawRect(t.bounds, 0.16f, 0.28f, 0.42f, 0.92f);
+        if ((i == 0 && activeTab_ == TabId::Graphics) || (i == 1 && activeTab_ == TabId::Controls)) {
+            drawRect(t.bounds, 0.16f, 0.28f, 0.42f, 0.92f * pa);
+            drawRect({t.bounds.x, t.bounds.y + t.bounds.h - 2.0f, t.bounds.w, 2.0f}, 0.45f, 0.75f, 0.98f, 0.95f * pa);
         } else {
             const float h = tabHoverAnim_[i];
-            drawRect(t.bounds,
-                     lerp(0.11f, 0.18f, h),
-                     lerp(0.13f, 0.20f, h),
-                     lerp(0.17f, 0.26f, h),
-                     lerp(0.85f, 0.88f, h));
+            drawRect(t.bounds,lerp(0.11f, 0.18f, h), lerp(0.13f, 0.20f, h), lerp(0.17f, 0.26f, h), lerp(0.85f, 0.88f, h) * pa);
         }
     }
 
     {
         const float h = backHoverAnim_;
         const float p = backButton_.pressed ? 1.0f : 0.0f;
-        drawRect(backButton_.bounds,
-                 lerp(lerp(0.16f, 0.24f, h), 0.12f, p),
-                 lerp(lerp(0.18f, 0.27f, h), 0.14f, p),
-                 lerp(lerp(0.22f, 0.33f, h), 0.18f, p),
-                 lerp(lerp(0.92f, 0.96f, h), 1.00f, p));
+        drawRect(backButton_.bounds, lerp(lerp(0.16f, 0.24f, h), 0.12f, p), lerp(lerp(0.18f, 0.27f, h), 0.14f, p), lerp(lerp(0.22f, 0.33f, h), 0.18f, p), lerp(lerp(0.92f, 0.96f, h), 1.00f, p) * pa);
     }
+
+    const float focusPulse = 0.88f + 0.12f * std::sin(globalTime_ * 6.0f);
 
     for (size_t i = 0; i < rows_.size(); ++i) {
         const auto& r = rows_[i];
         const auto& a = rowAnims_[i];
-        if (r.bounds.y + r.bounds.h < contentBounds_.y ||
-            r.bounds.y > contentBounds_.y + contentBounds_.h) continue;
+        if (r.bounds.y + r.bounds.h < contentBounds_.y || r.bounds.y > contentBounds_.y + contentBounds_.h) continue;
 
         if (a.focusT > 0.01f) {
-            drawRect({r.bounds.x - 2, r.bounds.y - 2, r.bounds.w + 4, r.bounds.h + 4},
-                     0.35f, 0.65f, 0.95f, 0.95f * a.focusT);
+            drawRect({r.bounds.x - 2, r.bounds.y - 2, r.bounds.w + 4, r.bounds.h + 4}, 0.35f, 0.65f, 0.95f, 0.95f * pa * a.focusT * focusPulse);
         }
 
         if (r.kind == RowKind::CategoryHeader) {
-            drawRect(r.bounds,
-                     lerp(0.13f, 0.17f, a.hoverT),
-                     lerp(0.16f, 0.21f, a.hoverT),
-                     lerp(0.22f, 0.28f, a.hoverT),
-                     0.90f);
+            drawRect(r.bounds, lerp(0.13f, 0.17f, a.hoverT), lerp(0.16f, 0.21f, a.hoverT), lerp(0.22f, 0.28f, a.hoverT), 0.90f * pa);
         } else {
             const float cr = lerp(lerp(0.09f, 0.14f, a.hoverT), 0.06f, a.pressT);
             const float cg = lerp(lerp(0.11f, 0.16f, a.hoverT), 0.08f, a.pressT);
             const float cb = lerp(lerp(0.15f, 0.21f, a.hoverT), 0.12f, a.pressT);
-            drawRect(r.bounds, cr, cg, cb, 0.80f);
+            drawRect(r.bounds, cr, cg, cb, 0.80f * pa);
 
-            drawRect(r.valueBounds, 0.06f, 0.07f, 0.10f, 0.90f);
+            drawRect(r.valueBounds, 0.06f, 0.07f, 0.10f, 0.90f * pa);
 
             if (r.kind == RowKind::BrightnessSlider ||
                 r.kind == RowKind::FovSlider ||
@@ -1366,7 +1348,12 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
                 if (frac > 0.001f) {
                     widgets::Rect fill = r.valueBounds;
                     fill.w = r.valueBounds.w * std::clamp(frac, 0.0f, 1.0f);
-                    drawRect(fill, 0.22f, 0.45f, 0.68f, 0.75f);
+                    drawRect(fill, 0.22f, 0.45f, 0.68f, 0.75f * pa);
+
+                    if (fill.w > 2.0f) {
+                        widgets::Rect thumb{fill.x + fill.w - 2.0f, r.valueBounds.y, 2.0f, r.valueBounds.h};
+                        drawRect(thumb, 0.62f, 0.82f, 0.98f, 0.95f * pa);
+                    }
                 }
             }
         }
@@ -1378,12 +1365,12 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
             contentBounds_.x + contentBounds_.w - trackW,
             contentBounds_.y, trackW, contentBounds_.h
         };
-        drawRect(track, 0.12f, 0.13f, 0.16f, 0.65f);
+        drawRect(track, 0.12f, 0.13f, 0.16f, 0.65f * pa);
 
         const float totalH = contentBounds_.h + maxScrollY_;
         const float thumbH = std::max(20.0f, contentBounds_.h * (contentBounds_.h / totalH));
         const float thumbY = contentBounds_.y + (scrollY_ / maxScrollY_) * (contentBounds_.h - thumbH);
-        drawRect({track.x, thumbY, trackW, thumbH}, 0.45f, 0.49f, 0.57f, 0.85f);
+        drawRect({track.x, thumbY, trackW, thumbH}, 0.45f, 0.49f, 0.57f, 0.85f * pa);
     }
 
     if (textLayoutReady_) {
@@ -1392,10 +1379,8 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
         tpc.rectMaxNdc[0] =  1.0f; tpc.rectMaxNdc[1] =  1.0f;
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-            textPipelineLayout_, 0, 1, &textDescSet_, 0, nullptr);
-        vkCmdPushConstants(cmd, textPipelineLayout_,
-            VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(tpc), &tpc);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipelineLayout_, 0, 1, &textDescSet_, 0, nullptr);
+        vkCmdPushConstants(cmd, textPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(tpc), &tpc);
         vkCmdDraw(cmd, 6, 1, 0, 0);
     }
 }

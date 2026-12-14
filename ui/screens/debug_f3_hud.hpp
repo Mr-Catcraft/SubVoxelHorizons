@@ -2,6 +2,7 @@
 
 #include "ui/ui_layer.hpp"
 #include "ui/ui_types.hpp"
+#include "ui/font_renderer.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -55,10 +56,6 @@ public:
     void renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metrics) override;
 
 private:
-    struct GlyphBitmap {
-        uint8_t rows[8]{};
-    };
-
     struct HudPushConstants {
         float rectMinNdc[2];
         float rectMaxNdc[2];
@@ -114,28 +111,6 @@ private:
     void destroyTextImage();
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
     VkShaderModule createShaderModule(const std::vector<char>& code) const;
-
-    static GlyphBitmap glyphForChar(char c);
-    static void drawChar(
-        std::vector<uint32_t>& pixels,
-        uint32_t imgW,
-        uint32_t imgH,
-        int x,
-        int y,
-        int scale,
-        char c,
-        uint32_t fgColor
-    );
-    static void drawString(
-        std::vector<uint32_t>& pixels,
-        uint32_t imgW,
-        uint32_t imgH,
-        int x,
-        int y,
-        int scale,
-        const std::string& text,
-        uint32_t fgColor
-    );
 };
 
 }

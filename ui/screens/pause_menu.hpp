@@ -61,6 +61,9 @@ private:
     bool visible_ = false;
     bool dirty_ = true;
     float currentAlpha_ = 0.0f;
+    float enterT_ = 0.0f;
+    float globalTime_ = 0.0f;
+    float lastBakedAlpha_ = -1.0f;
 
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
@@ -96,6 +99,7 @@ private:
 
     std::array<widgets::Button, 3> buttons_;
     std::array<float, 3> buttonHoverAnim_{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> buttonPressAnim_{0.0f, 0.0f, 0.0f};
     widgets::Rect panelBounds_{};
 
     int focusedButton_ = 0;

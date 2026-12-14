@@ -103,6 +103,8 @@ private:
     bool visible_ = false;
     bool dirty_ = true;
     float currentAlpha_ = 0.0f;
+    float enterT_ = 0.0f;
+    float lastBakedAlpha_ = -1.0f;
 
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;

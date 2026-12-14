@@ -364,12 +364,12 @@ void VulkanRenderer::recordCommandBuffer(
         lastHudUpdateTime_ = now;
     } else {
         if (auto* pause = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
-            if (pause->isVisible()) {
+            if (pause->wantsFrame()) {
                 pause->updateTexture(cmd, metrics, currentFrame_);
             }
         }
         if (auto* settingsMenu = uiManager_.getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu)) {
-            if (settingsMenu->isVisible()) {
+            if (settingsMenu->wantsFrame()) {
                 settingsMenu->updateTexture(cmd, metrics, currentFrame_);
             }
         }
@@ -401,11 +401,7 @@ void VulkanRenderer::recordCommandBuffer(
             static_cast<float>(hizWidth_),
             static_cast<float>(hizHeight_));
         pc.camAngVel = glm::vec4(camAngularVel.x, camAngularVel.y, 0.0f, 0.0f);
-        pc.hizParams = glm::vec4(
-            static_cast<float>(hizMipCount_),
-            0.0f,
-            0.0f,
-            drawIndirectCountSupported_ ? 1.0f : 0.0f);
+        pc.hizParams = glm::vec4(static_cast<float>(hizMipCount_), 0.0f, 0.0f, drawIndirectCountSupported_ ? 1.0f : 0.0f);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &computeDescSets_[currentFrame_], 0, nullptr);
@@ -529,8 +525,8 @@ void VulkanRenderer::recordCommandBuffer(
 
     auto* pauseMenu = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu);
     auto* settingsMenu = uiManager_.getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu);
-    const bool pauseVisible = pauseMenu && pauseMenu->isVisible();
-    const bool settingsVisible = settingsMenu && settingsMenu->isVisible();
+    const bool pauseVisible = pauseMenu && pauseMenu->wantsFrame();
+    const bool settingsVisible = settingsMenu && settingsMenu->wantsFrame();
     const bool menuOverlayActive = pauseVisible || settingsVisible;
 
     if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE) {
