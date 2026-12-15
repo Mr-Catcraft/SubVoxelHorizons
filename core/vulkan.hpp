@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+namespace ui { class UiRenderer; }
+
 namespace core {
 
 struct ChunkPushConstants {
@@ -272,6 +274,7 @@ private:
     bool hasPrevViewProj_ = false;
     double lastHudUpdateTime_ = 0.0;
 
+    std::unique_ptr<ui::UiRenderer> uiRenderer_;
     ui::UIManager uiManager_;
 
     static constexpr int MAX_FRAMES_IN_FLIGHT = 2;

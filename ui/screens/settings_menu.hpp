@@ -2,9 +2,9 @@
 
 #include "app/game_settings.hpp"
 #include "ui/ui_layer.hpp"
+#include "ui/ui_renderer.hpp"
 #include "ui/widgets/button.hpp"
 #include "ui/widgets/widget.hpp"
-#include "ui/font_renderer.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -18,13 +18,7 @@ namespace ui {
 
 class SettingsMenu final : public IUiLayer {
 public:
-    SettingsMenu(
-        VkPhysicalDevice physicalDevice,
-        VkDevice device,
-        VkRenderPass renderPass,
-        const std::string& shaderDir,
-        app::GameSettings& settings
-    );
+    SettingsMenu(UiRenderer& uiRenderer, app::GameSettings& settings);
     ~SettingsMenu() override;
 
     SettingsMenu(const SettingsMenu&) = delete;
@@ -89,44 +83,19 @@ private:
         bool expanded = true;
     };
 
-    struct RectPushConstants {
-        float rectMinNdc[2];
-        float rectMaxNdc[2];
-        float bgColor[4];
-    };
-
-    struct TextPushConstants {
-        float rectMinNdc[2];
-        float rectMaxNdc[2];
-    };
-
     bool visible_ = false;
     bool dirty_ = true;
     float currentAlpha_ = 0.0f;
-    float enterT_ = 0.0f;
-    float lastBakedAlpha_ = -1.0f;
 
-    VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
-    VkRenderPass renderPass_ = VK_NULL_HANDLE;
-    std::string shaderDir_;
+    UiRenderer& uiRenderer_;
     app::GameSettings& settings_;
 
     VkFormat swapchainFormat_ = VK_FORMAT_B8G8R8A8_SRGB;
     VkExtent2D extent_{};
     float uiScale_ = 1.0f;
 
-    VkDescriptorSetLayout bgDescLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout bgPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline bgPipeline_ = VK_NULL_HANDLE;
-
-    VkDescriptorSetLayout textDescLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout textPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline textPipeline_ = VK_NULL_HANDLE;
-    VkDescriptorPool descPool_ = VK_NULL_HANDLE;
     VkDescriptorSet textDescSet_ = VK_NULL_HANDLE;
-    VkSampler textSampler_ = VK_NULL_HANDLE;
-
     VkImage textImage_ = VK_NULL_HANDLE;
     VkDeviceMemory textMemory_ = VK_NULL_HANDLE;
     VkImageView textView_ = VK_NULL_HANDLE;
@@ -178,14 +147,11 @@ private:
     void activateFocused();
     void adjustFocusedSlider(int dir);
 
-    void initPipelines();
-    void destroyPipelines();
     void ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex);
     void destroyStagingBuffer();
     void ensureTextImage(uint32_t w, uint32_t h);
     void destroyTextImage();
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
-    VkShaderModule createShaderModule(const std::vector<char>& code) const;
 };
 
 }

@@ -2,6 +2,7 @@
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/screens/pause_menu.hpp"
 #include "ui/screens/settings_menu.hpp"
+#include "ui/ui_renderer.hpp"
 
 #include <iostream>
 #include <memory>
@@ -17,6 +18,7 @@ VulkanRenderer::VulkanRenderer(GLFWwindow* window, uint32_t width, uint32_t heig
 VulkanRenderer::~VulkanRenderer() {
     waitIdle();
     uiManager_.clear();
+    uiRenderer_.reset();
     destroyAllWorldBuffers();
 
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -90,10 +92,16 @@ void VulkanRenderer::initVulkan() {
     createRenderPass();
     createUiBlurPipeline();
     createUiBlurResources();
-    uiManager_.addLayer(std::make_unique<ui::DebugHud>(physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, hudRenderPass_, shaderDir_));
-    uiManager_.addLayer(std::make_unique<ui::PauseMenu>(physicalDevice_, device_, hudRenderPass_, shaderDir_));
-    uiManager_.addLayer(std::make_unique<ui::SettingsMenu>(physicalDevice_, device_, hudRenderPass_, shaderDir_, settings_));
+
+    uiRenderer_ = std::make_unique<ui::UiRenderer>(physicalDevice_, device_, hudRenderPass_, shaderDir_);
+
+    uiManager_.addLayer(std::make_unique<ui::DebugHud>(
+        physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, shaderDir_, *uiRenderer_
+    ));
+    uiManager_.addLayer(std::make_unique<ui::PauseMenu>(*uiRenderer_));
+    uiManager_.addLayer(std::make_unique<ui::SettingsMenu>(*uiRenderer_, settings_));
     uiManager_.onSwapchainRecreated(swapchainFormat_, swapchainExtent_);
+
     createWorldDescriptorsAndPipeline();
     createComputeDescriptorsAndPipeline();
     createCommandPoolAndBuffers();

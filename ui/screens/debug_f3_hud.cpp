@@ -1,4 +1,5 @@
 #include "ui/screens/debug_f3_hud.hpp"
+#include "ui/font_renderer.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -11,11 +12,8 @@
 #endif
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -24,18 +22,6 @@
 namespace ui {
 
 namespace {
-
-std::vector<char> readBinaryFile(const std::string& path) {
-    std::ifstream file(path, std::ios::ate | std::ios::binary);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open HUD shader file: " + path);
-    }
-    const size_t fileSize = static_cast<size_t>(file.tellg());
-    std::vector<char> buffer(fileSize);
-    file.seekg(0);
-    file.read(buffer.data(), static_cast<std::streamsize>(fileSize));
-    return buffer;
-}
 
 uint64_t now100ns() {
 #ifdef _WIN32
@@ -220,33 +206,25 @@ void ProcessMonitor::update(double dtSeconds) {
     vramMb_ = queryProcessVramMb();
 }
 
-double ProcessMonitor::cpuPercent() const {
-    return cpuPercent_;
-}
-
-uint64_t ProcessMonitor::ramMb() const {
-    return ramMb_;
-}
-
-uint64_t ProcessMonitor::vramMb() const {
-    return vramMb_;
-}
+double ProcessMonitor::cpuPercent() const { return cpuPercent_; }
+uint64_t ProcessMonitor::ramMb() const { return ramMb_; }
+uint64_t ProcessMonitor::vramMb() const { return vramMb_; }
 
 DebugHud::DebugHud(
     VkPhysicalDevice physicalDevice,
     VkDevice device,
     VkQueue graphicsQueue,
     uint32_t graphicsQueueFamily,
-    VkRenderPass renderPass,
-    const std::string& shaderDir
+    const std::string& shaderDir,
+    UiRenderer& uiRenderer
 )
     : physicalDevice_(physicalDevice),
       device_(device),
       graphicsQueue_(graphicsQueue),
       graphicsQueueFamily_(graphicsQueueFamily),
-      renderPass_(renderPass),
-      shaderDir_(shaderDir) {
-    initPipelines();
+      shaderDir_(shaderDir),
+      uiRenderer_(uiRenderer) {
+    textDescSet_ = uiRenderer_.allocateTextDescriptorSet();
 }
 
 DebugHud::~DebugHud() {
@@ -255,7 +233,31 @@ DebugHud::~DebugHud() {
     }
     destroyTextImage();
     destroyStagingBuffer();
-    destroyPipelines();
+}
+
+void DebugHud::setVisible(bool visible) {
+    if (visible && !visible_) {
+        fpsHistory_.clear();
+        frameMsHistory_.clear();
+        cpuHistory_.clear();
+        vramHistory_.clear();
+        sampleAccumTime_ = 0.0f;
+        ++graphRevision_;
+    }
+    visible_ = visible;
+}
+
+void DebugHud::update(float dt) {
+    if (!visible_) return;
+    sampleAccumTime_ += dt;
+    if (sampleAccumTime_ >= 0.1f) {
+        sampleAccumTime_ = 0.0f;
+        fpsHistory_.push(static_cast<float>(lastMetrics_.fps));
+        frameMsHistory_.push(static_cast<float>(lastMetrics_.frameMs));
+        cpuHistory_.push(static_cast<float>(lastMetrics_.processCpuPercent));
+        vramHistory_.push(static_cast<float>(lastMetrics_.processVramMb));
+        ++graphRevision_;
+    }
 }
 
 void DebugHud::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
@@ -274,258 +276,6 @@ uint32_t DebugHud::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags pro
         }
     }
     throw std::runtime_error("No suitable memory type for HUD");
-}
-
-VkShaderModule DebugHud::createShaderModule(const std::vector<char>& code) const {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = code.size();
-    info.pCode = reinterpret_cast<const uint32_t*>(code.data());
-
-    VkShaderModule mod = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(device_, &info, nullptr, &mod) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD shader module");
-    }
-    return mod;
-}
-
-void DebugHud::initPipelines() {
-    VkDescriptorSetLayoutCreateInfo emptyLayoutInfo{};
-    emptyLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    if (vkCreateDescriptorSetLayout(device_, &emptyLayoutInfo, nullptr, &bgDescLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD bg descriptor set layout");
-    }
-
-    VkPushConstantRange bgPush{};
-    bgPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    bgPush.offset = 0;
-    bgPush.size = sizeof(HudPushConstants);
-
-    VkPipelineLayoutCreateInfo bgLayoutInfo{};
-    bgLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    bgLayoutInfo.setLayoutCount = 1;
-    bgLayoutInfo.pSetLayouts = &bgDescLayout_;
-    bgLayoutInfo.pushConstantRangeCount = 1;
-    bgLayoutInfo.pPushConstantRanges = &bgPush;
-
-    if (vkCreatePipelineLayout(device_, &bgLayoutInfo, nullptr, &bgPipelineLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD bg pipeline layout");
-    }
-
-    VkDescriptorSetLayoutBinding samplerBinding{};
-    samplerBinding.binding = 0;
-    samplerBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    samplerBinding.descriptorCount = 1;
-    samplerBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-
-    VkDescriptorSetLayoutCreateInfo textLayoutInfo{};
-    textLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    textLayoutInfo.bindingCount = 1;
-    textLayoutInfo.pBindings = &samplerBinding;
-
-    if (vkCreateDescriptorSetLayout(device_, &textLayoutInfo, nullptr, &textDescLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD text descriptor set layout");
-    }
-
-    VkPushConstantRange textPush{};
-    textPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-    textPush.offset = 0;
-    textPush.size = sizeof(float) * 4;
-
-    VkPipelineLayoutCreateInfo textPipeLayoutInfo{};
-    textPipeLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    textPipeLayoutInfo.setLayoutCount = 1;
-    textPipeLayoutInfo.pSetLayouts = &textDescLayout_;
-    textPipeLayoutInfo.pushConstantRangeCount = 1;
-    textPipeLayoutInfo.pPushConstantRanges = &textPush;
-
-    if (vkCreatePipelineLayout(device_, &textPipeLayoutInfo, nullptr, &textPipelineLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD text pipeline layout");
-    }
-
-    VkDescriptorPoolSize poolSize{};
-    poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSize.descriptorCount = 1;
-
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
-
-    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &descPool_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD descriptor pool");
-    }
-
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = descPool_;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &textDescLayout_;
-
-    if (vkAllocateDescriptorSets(device_, &allocInfo, &textDescSet_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to allocate HUD descriptor set");
-    }
-
-    VkSamplerCreateInfo samplerInfo{};
-    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    samplerInfo.magFilter = VK_FILTER_NEAREST;
-    samplerInfo.minFilter = VK_FILTER_NEAREST;
-    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-
-    if (vkCreateSampler(device_, &samplerInfo, nullptr, &textSampler_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD sampler");
-    }
-
-    auto bgVertCode = readBinaryFile(shaderDir_ + "/hud_bg.vert.spv");
-    auto bgFragCode = readBinaryFile(shaderDir_ + "/hud_bg.frag.spv");
-    auto textVertCode = readBinaryFile(shaderDir_ + "/hud_text.vert.spv");
-    auto textFragCode = readBinaryFile(shaderDir_ + "/hud_text.frag.spv");
-
-    VkShaderModule bgVert = createShaderModule(bgVertCode);
-    VkShaderModule bgFrag = createShaderModule(bgFragCode);
-    VkShaderModule textVert = createShaderModule(textVertCode);
-    VkShaderModule textFrag = createShaderModule(textFragCode);
-
-    VkPipelineVertexInputStateCreateInfo emptyVertexInput{};
-    emptyVertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-    VkPipelineViewportStateCreateInfo viewportState{};
-    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewportState.viewportCount = 1;
-    viewportState.scissorCount = 1;
-
-    std::array<VkDynamicState, 2> dynStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynState{};
-    dynState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynState.dynamicStateCount = static_cast<uint32_t>(dynStates.size());
-    dynState.pDynamicStates = dynStates.data();
-
-    VkPipelineRasterizationStateCreateInfo rasterizer{};
-    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-    rasterizer.lineWidth = 1.0f;
-    rasterizer.cullMode = VK_CULL_MODE_NONE;
-    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-
-    VkPipelineMultisampleStateCreateInfo multisample{};
-    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-    VkPipelineDepthStencilStateCreateInfo depthStencil{};
-    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = VK_FALSE;
-    depthStencil.depthWriteEnable = VK_FALSE;
-
-    VkPipelineColorBlendAttachmentState blendAttachment{};
-    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    blendAttachment.blendEnable = VK_TRUE;
-    blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-    blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-    VkPipelineColorBlendStateCreateInfo colorBlend{};
-    colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    colorBlend.attachmentCount = 1;
-    colorBlend.pAttachments = &blendAttachment;
-
-    VkPipelineShaderStageCreateInfo bgStages[2]{};
-    bgStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    bgStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    bgStages[0].module = bgVert;
-    bgStages[0].pName = "main";
-    bgStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    bgStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    bgStages[1].module = bgFrag;
-    bgStages[1].pName = "main";
-
-    VkGraphicsPipelineCreateInfo bgPipeInfo{};
-    bgPipeInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    bgPipeInfo.stageCount = 2;
-    bgPipeInfo.pStages = bgStages;
-    bgPipeInfo.pVertexInputState = &emptyVertexInput;
-    bgPipeInfo.pInputAssemblyState = &inputAssembly;
-    bgPipeInfo.pViewportState = &viewportState;
-    bgPipeInfo.pRasterizationState = &rasterizer;
-    bgPipeInfo.pMultisampleState = &multisample;
-    bgPipeInfo.pDepthStencilState = &depthStencil;
-    bgPipeInfo.pColorBlendState = &colorBlend;
-    bgPipeInfo.pDynamicState = &dynState;
-    bgPipeInfo.layout = bgPipelineLayout_;
-    bgPipeInfo.renderPass = renderPass_;
-    bgPipeInfo.subpass = 0;
-
-    VkResult r1 = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &bgPipeInfo, nullptr, &bgPipeline_);
-
-    VkPipelineShaderStageCreateInfo textStages[2]{};
-    textStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    textStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    textStages[0].module = textVert;
-    textStages[0].pName = "main";
-    textStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    textStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    textStages[1].module = textFrag;
-    textStages[1].pName = "main";
-
-    VkGraphicsPipelineCreateInfo textPipeInfo = bgPipeInfo;
-    textPipeInfo.pStages = textStages;
-    textPipeInfo.layout = textPipelineLayout_;
-
-    VkResult r2 = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &textPipeInfo, nullptr, &textPipeline_);
-
-    vkDestroyShaderModule(device_, textFrag, nullptr);
-    vkDestroyShaderModule(device_, textVert, nullptr);
-    vkDestroyShaderModule(device_, bgFrag, nullptr);
-    vkDestroyShaderModule(device_, bgVert, nullptr);
-
-    if (r1 != VK_SUCCESS || r2 != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create HUD graphics pipelines");
-    }
-}
-
-void DebugHud::destroyPipelines() {
-    if (textPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device_, textPipeline_, nullptr);
-        textPipeline_ = VK_NULL_HANDLE;
-    }
-    if (bgPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device_, bgPipeline_, nullptr);
-        bgPipeline_ = VK_NULL_HANDLE;
-    }
-    if (textPipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device_, textPipelineLayout_, nullptr);
-        textPipelineLayout_ = VK_NULL_HANDLE;
-    }
-    if (bgPipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device_, bgPipelineLayout_, nullptr);
-        bgPipelineLayout_ = VK_NULL_HANDLE;
-    }
-    if (textSampler_ != VK_NULL_HANDLE) {
-        vkDestroySampler(device_, textSampler_, nullptr);
-        textSampler_ = VK_NULL_HANDLE;
-    }
-    if (descPool_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorPool(device_, descPool_, nullptr);
-        descPool_ = VK_NULL_HANDLE;
-    }
-    if (textDescLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device_, textDescLayout_, nullptr);
-        textDescLayout_ = VK_NULL_HANDLE;
-    }
-    if (bgDescLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device_, bgDescLayout_, nullptr);
-        bgDescLayout_ = VK_NULL_HANDLE;
-    }
 }
 
 void DebugHud::ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex) {
@@ -635,21 +385,7 @@ void DebugHud::ensureTextImage(uint32_t w, uint32_t h) {
         throw std::runtime_error("Failed to create HUD text ImageView");
     }
 
-    VkDescriptorImageInfo descImg{};
-    descImg.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    descImg.imageView = textView_;
-    descImg.sampler = textSampler_;
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = textDescSet_;
-    write.dstBinding = 0;
-    write.dstArrayElement = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &descImg;
-
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    uiRenderer_.updateTextDescriptorSet(textDescSet_, textView_);
 
     textWidth_ = w;
     textHeight_ = h;
@@ -697,6 +433,8 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
         return;
     }
 
+    lastMetrics_ = metrics;
+
     const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
     const int lineHeight = 8 * scale + std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
     const int pad = std::max(3, static_cast<int>(std::round(6.0f * uiScale_)));
@@ -709,20 +447,34 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
         maxLineWidth = std::max(maxLineWidth, font::measureStringWidth(s, scale));
     }
 
+    const int graphW = std::max(maxLineWidth, static_cast<int>(std::round(280.0f * uiScale_)));
+    const int graphH = std::max(50, static_cast<int>(std::round(70.0f * uiScale_)));
+    const int legendH = 8 * scale + 4 * scale;
+    const int hudLinesH = static_cast<int>(lines.size()) * lineHeight;
+
     const int boxX = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
     const int boxY = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
-    const int boxW = maxLineWidth + pad * 2;
-    const int boxH = static_cast<int>(lines.size()) * lineHeight + pad * 2 - 2;
+    const int boxW = graphW + pad * 2;
+    const int graphY = pad + hudLinesH + 2 * scale;
+    const int legendY = graphY + graphH + 4 * scale;
+    const int boxH = legendY + legendH + pad;
 
-    if (boxW <= 0 || boxH <= 0 || boxX >= static_cast<int>(extent_.width) || boxY >= static_cast<int>(extent_.height)) {
+    if (boxW <= 0 || boxH <= 0 ||
+        boxX >= static_cast<int>(extent_.width) ||
+        boxY >= static_cast<int>(extent_.height)) {
         return;
     }
+
+    cachedBoxX_ = boxX;
+    cachedBoxY_ = boxY;
+    cachedBoxW_ = boxW;
+    cachedBoxH_ = boxH;
 
     const uint32_t uw = static_cast<uint32_t>(boxW);
     const uint32_t uh = static_cast<uint32_t>(boxH);
     ensureTextImage(uw, uh);
 
-    const std::string sig = buildMetricsSignature(metrics);
+    const std::string sig = buildMetricsSignature(metrics) + "|r" + std::to_string(graphRevision_);
     if (sig == cachedSignature_ && cachedBoxW_ == boxW && cachedBoxH_ == boxH) {
         return;
     }
@@ -737,10 +489,106 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
     const uint32_t fgCol = packColor(swapchainFormat_, 245, 248, 252, 255);
     const uint32_t accentCol = packColor(swapchainFormat_, 120, 235, 140, 255);
 
+    auto setPixel = [&](int x, int y, uint32_t col) {
+        if (x < 0 || y < 0 || x >= static_cast<int>(uw) || y >= static_cast<int>(uh)) return;
+        pixels[static_cast<size_t>(y) * uw + static_cast<size_t>(x)] = col;
+    };
+    auto fillRect = [&](int x, int y, int w, int h, uint32_t col) {
+        const int x0 = std::max(0, x);
+        const int y0 = std::max(0, y);
+        const int x1 = std::min(static_cast<int>(uw), x + w);
+        const int y1 = std::min(static_cast<int>(uh), y + h);
+        for (int py = y0; py < y1; ++py) {
+            for (int px = x0; px < x1; ++px) {
+                pixels[static_cast<size_t>(py) * uw + static_cast<size_t>(px)] = col;
+            }
+        }
+    };
+
     for (size_t i = 0; i < lines.size(); ++i) {
         const int ty = pad + static_cast<int>(i) * lineHeight;
         const uint32_t col = (i == 0) ? accentCol : fgCol;
         font::drawString(pixels, uw, uh, pad, ty, scale, lines[i], col);
+    }
+
+    const int gx = pad;
+    const int gy = graphY;
+    fillRect(gx, gy, graphW, graphH, packColor(swapchainFormat_, 8, 10, 14, 170));
+
+    const uint32_t gridCol = packColor(swapchainFormat_, 70, 85, 105, 140);
+    const int innerH = graphH - 4;
+    const int baseY = gy + graphH - 2;
+    for (int f = 1; f <= 3; ++f) {
+        const float frac = 0.25f * static_cast<float>(f);
+        const int ly = baseY - static_cast<int>(std::round(frac * static_cast<float>(innerH)));
+        fillRect(gx + 1, ly, graphW - 2, 1, gridCol);
+    }
+
+    const uint32_t borderCol = packColor(swapchainFormat_, 90, 110, 140, 180);
+    fillRect(gx, gy, graphW, 1, borderCol);
+    fillRect(gx, gy + graphH - 1, graphW, 1, borderCol);
+    fillRect(gx, gy, 1, graphH, borderCol);
+    fillRect(gx + graphW - 1, gy, 1, graphH, borderCol);
+
+    auto drawSeries = [&](const GraphHistory& hist, float maxValue, uint8_t cr, uint8_t cg, uint8_t cb) {
+        if (hist.count == 0) return;
+        const uint32_t col = packColor(swapchainFormat_, cr, cg, cb, 255);
+        const float xMax = static_cast<float>(graphW - 3);
+        const float samplesCap = static_cast<float>(GraphHistory::Capacity - 1);
+        const float activeMaxX = xMax * (static_cast<float>(hist.count - 1) / samplesCap);
+        const int maxPx = static_cast<int>(std::floor(activeMaxX));
+
+        int prevY = -1;
+        for (int x = 0; x <= maxPx; x += 2) {
+            const float samplePos = (static_cast<float>(x) / xMax) * samplesCap;
+            const size_t idx0 = std::min(static_cast<size_t>(samplePos), hist.count - 1);
+            const size_t idx1 = std::min(idx0 + 1, hist.count - 1);
+            const float frac = std::clamp(samplePos - static_cast<float>(idx0), 0.0f, 1.0f);
+            const float v = hist.at(idx0) + (hist.at(idx1) - hist.at(idx0)) * frac;
+            const float vn = std::clamp(v / maxValue, 0.0f, 1.0f);
+            int y = baseY - static_cast<int>(std::round(vn * static_cast<float>(innerH)));
+            y = std::clamp(y, gy + 1, gy + graphH - 2);
+
+            if (prevY >= 0) {
+                const int yMin = std::min(prevY, y);
+                const int yMax = std::max(prevY, y);
+                for (int yy = yMin; yy <= yMax; ++yy) {
+                    setPixel(gx + 1 + x, yy, col);
+                    setPixel(gx + 1 + x + 1, yy, col);
+                }
+            } else {
+                setPixel(gx + 1 + x, y, col);
+                setPixel(gx + 1 + x + 1, y, col);
+            }
+            prevY = y;
+        }
+    };
+
+    drawSeries(cpuHistory_, 100.0f, 240, 140, 60);
+    drawSeries(vramHistory_, 1024.0f, 165, 115, 240);
+    drawSeries(frameMsHistory_, 33.3f, 240, 215, 80);
+    drawSeries(fpsHistory_, 500.0f, 90, 230, 100);
+
+    const int sqSize = 6 * scale;
+    const int sqY = legendY + (8 * scale - sqSize) / 2;
+    const struct LegendItem {
+        const char* label;
+        uint8_t r, g, b;
+    } legend[4] = {
+        {"FPS", 90, 230, 100},
+        {"MS", 240, 215, 80},
+        {"CPU", 240, 140, 60},
+        {"VRAM", 165, 115, 240}
+    };
+    const uint32_t legendTextCol = packColor(swapchainFormat_, 220, 225, 235, 255);
+    int curX = pad;
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t sqCol = packColor(swapchainFormat_, legend[i].r, legend[i].g, legend[i].b, 255);
+        fillRect(curX, sqY, sqSize, sqSize, sqCol);
+        const int tx = curX + sqSize + 4 * scale;
+        font::drawString(pixels, uw, uh, tx, legendY, scale, legend[i].label, legendTextCol);
+        const int tw = font::measureStringWidth(legend[i].label, scale);
+        curX = tx + tw + 14 * scale;
     }
 
     std::memcpy(stagingMapped_[frameIndex], pixels.data(), static_cast<size_t>(regionBytes));
@@ -764,13 +612,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
         cmd,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0,
-        0,
-        nullptr,
-        0,
-        nullptr,
-        1,
-        &toDst
+        0, 0, nullptr, 0, nullptr, 1, &toDst
     );
 
     VkBufferImageCopy copyRegion{};
@@ -812,13 +654,7 @@ void DebugHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, u
         cmd,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-        0,
-        0,
-        nullptr,
-        0,
-        nullptr,
-        1,
-        &toShader
+        0, 0, nullptr, 0, nullptr, 1, &toShader
     );
 
     textLayoutReady_ = true;
@@ -831,6 +667,7 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
     if (extent_.width == 0 || extent_.height == 0) {
         return;
     }
+    lastMetrics_ = metrics;
 
     const int scale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
     const int lineHeight = 8 * scale + std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
@@ -842,12 +679,19 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
         maxLineWidth = std::max(maxLineWidth, font::measureStringWidth(s, scale));
     }
 
+    const int graphW = std::max(maxLineWidth, static_cast<int>(std::round(280.0f * uiScale_)));
+    const int graphH = std::max(50, static_cast<int>(std::round(70.0f * uiScale_)));
+    const int legendH = 8 * scale + 4 * scale;
+    const int hudLinesH = static_cast<int>(lines.size()) * lineHeight;
+
     const int boxX = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
     const int boxY = std::max(4, static_cast<int>(std::round(10.0f * uiScale_)));
-    const int boxW = maxLineWidth + pad * 2;
-    const int boxH = static_cast<int>(lines.size()) * lineHeight + pad * 2 - 2;
+    const int boxW = graphW + pad * 2;
+    const int boxH = pad + hudLinesH + 2 * scale + graphH + 4 * scale + legendH + pad;
 
-    if (boxW <= 0 || boxH <= 0 || boxX >= static_cast<int>(extent_.width) || boxY >= static_cast<int>(extent_.height)) {
+    if (boxW <= 0 || boxH <= 0 ||
+        boxX >= static_cast<int>(extent_.width) ||
+        boxY >= static_cast<int>(extent_.height)) {
         return;
     }
 
@@ -858,49 +702,15 @@ void DebugHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metri
     const float x1Ndc = (static_cast<float>(boxX + boxW) / fw) * 2.0f - 1.0f;
     const float y1Ndc = (static_cast<float>(boxY + boxH) / fh) * 2.0f - 1.0f;
 
-    HudPushConstants bgPc{};
-    bgPc.rectMinNdc[0] = x0Ndc;
-    bgPc.rectMinNdc[1] = y0Ndc;
-    bgPc.rectMaxNdc[0] = x1Ndc;
-    bgPc.rectMaxNdc[1] = y1Ndc;
-    bgPc.bgColor[0] = 0.055f;
-    bgPc.bgColor[1] = 0.067f;
-    bgPc.bgColor[2] = 0.086f;
-    bgPc.bgColor[3] = 0.52f;
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bgPipeline_);
-    vkCmdPushConstants(
-        cmd,
-        bgPipelineLayout_,
-        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-        0,
-        sizeof(HudPushConstants),
-        &bgPc
+    uiRenderer_.drawRect(
+        cmd, extent_,
+        widgets::Rect{static_cast<float>(boxX), static_cast<float>(boxY),
+                      static_cast<float>(boxW), static_cast<float>(boxH)},
+        widgets::Color{0.055f, 0.067f, 0.086f, 0.52f}
     );
-    vkCmdDraw(cmd, 6, 1, 0, 0);
 
     if (textLayoutReady_) {
-        const std::array<float, 4> textPc = {x0Ndc, y0Ndc, x1Ndc, y1Ndc};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipeline_);
-        vkCmdBindDescriptorSets(
-            cmd,
-            VK_PIPELINE_BIND_POINT_GRAPHICS,
-            textPipelineLayout_,
-            0,
-            1,
-            &textDescSet_,
-            0,
-            nullptr
-        );
-        vkCmdPushConstants(
-            cmd,
-            textPipelineLayout_,
-            VK_SHADER_STAGE_VERTEX_BIT,
-            0,
-            sizeof(textPc),
-            textPc.data()
-        );
-        vkCmdDraw(cmd, 6, 1, 0, 0);
+        uiRenderer_.drawTextQuad(cmd, textDescSet_, x0Ndc, y0Ndc, x1Ndc, y1Ndc);
     }
 
     (void)graphicsQueue_;

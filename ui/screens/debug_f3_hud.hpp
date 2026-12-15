@@ -2,10 +2,11 @@
 
 #include "ui/ui_layer.hpp"
 #include "ui/ui_types.hpp"
-#include "ui/font_renderer.hpp"
+#include "ui/ui_renderer.hpp"
 
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -39,8 +40,8 @@ public:
         VkDevice device,
         VkQueue graphicsQueue,
         uint32_t graphicsQueueFamily,
-        VkRenderPass renderPass,
-        const std::string& shaderDir
+        const std::string& shaderDir,
+        UiRenderer& uiRenderer
     );
     ~DebugHud() override;
 
@@ -49,17 +50,30 @@ public:
 
     UiLayer layer() const override { return UiLayer::DebugF3; }
     bool isVisible() const override { return visible_; }
-    void setVisible(bool visible) override { visible_ = visible; }
+    void setVisible(bool visible) override;
+    void update(float dt) override;
 
     void onSwapchainRecreated(VkFormat format, VkExtent2D extent) override;
     void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) override;
     void renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics& metrics) override;
 
 private:
-    struct HudPushConstants {
-        float rectMinNdc[2];
-        float rectMaxNdc[2];
-        float bgColor[4];
+    struct GraphHistory {
+        static constexpr size_t Capacity = 60;
+        std::array<float, Capacity> samples{};
+        size_t count = 0;
+
+        void push(float v) {
+            if (count < Capacity) {
+                samples[count++] = v;
+            } else {
+                for (size_t i = 1; i < Capacity; ++i) samples[i - 1] = samples[i];
+                samples[Capacity - 1] = v;
+            }
+        }
+
+        void clear() { count = 0; }
+        float at(size_t i) const { return i < count ? samples[i] : 0.0f; }
     };
 
     bool visible_ = false;
@@ -68,22 +82,13 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
     uint32_t graphicsQueueFamily_ = 0;
-    VkRenderPass renderPass_ = VK_NULL_HANDLE;
     std::string shaderDir_;
+    UiRenderer& uiRenderer_;
 
     VkFormat swapchainFormat_ = VK_FORMAT_B8G8R8A8_SRGB;
     VkExtent2D extent_{};
 
-    VkDescriptorSetLayout bgDescLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout bgPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline bgPipeline_ = VK_NULL_HANDLE;
-
-    VkDescriptorSetLayout textDescLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout textPipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline textPipeline_ = VK_NULL_HANDLE;
-    VkDescriptorPool descPool_ = VK_NULL_HANDLE;
     VkDescriptorSet textDescSet_ = VK_NULL_HANDLE;
-    VkSampler textSampler_ = VK_NULL_HANDLE;
 
     VkImage textImage_ = VK_NULL_HANDLE;
     VkDeviceMemory textMemory_ = VK_NULL_HANDLE;
@@ -99,18 +104,25 @@ private:
 
     std::string cachedSignature_;
     std::vector<std::string> cachedLines_;
+    int cachedBoxX_ = 0;
+    int cachedBoxY_ = 0;
     int cachedBoxW_ = 0;
     int cachedBoxH_ = 0;
     float uiScale_ = 1.0f;
 
-    void initPipelines();
-    void destroyPipelines();
+    GraphHistory fpsHistory_;
+    GraphHistory frameMsHistory_;
+    GraphHistory cpuHistory_;
+    GraphHistory vramHistory_;
+    float sampleAccumTime_ = 0.0f;
+    uint64_t graphRevision_ = 0;
+    DebugMetrics lastMetrics_{};
+
     void ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex);
     void destroyStagingBuffer();
     void ensureTextImage(uint32_t w, uint32_t h);
     void destroyTextImage();
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
-    VkShaderModule createShaderModule(const std::vector<char>& code) const;
 };
 
 }

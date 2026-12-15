@@ -1,4 +1,5 @@
 #include "ui/screens/settings_menu.hpp"
+#include "ui/font_renderer.hpp"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -6,24 +7,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <stdexcept>
 
 namespace ui {
 
 namespace {
-
-std::vector<char> readBinaryFile(const std::string& path) {
-    std::ifstream file(path, std::ios::ate | std::ios::binary);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open settings menu shader file: " + path);
-    }
-    const size_t fileSize = static_cast<size_t>(file.tellg());
-    std::vector<char> buffer(fileSize);
-    file.seekg(0);
-    file.read(buffer.data(), static_cast<std::streamsize>(fileSize));
-    return buffer;
-}
 
 uint32_t packColor(VkFormat format, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     switch (format) {
@@ -45,18 +33,8 @@ uint32_t packColor(VkFormat format, uint8_t r, uint8_t g, uint8_t b, uint8_t a) 
 
 }
 
-SettingsMenu::SettingsMenu(
-    VkPhysicalDevice physicalDevice,
-    VkDevice device,
-    VkRenderPass renderPass,
-    const std::string& shaderDir,
-    app::GameSettings& settings
-)
-    : physicalDevice_(physicalDevice),
-      device_(device),
-      renderPass_(renderPass),
-      shaderDir_(shaderDir),
-      settings_(settings) {
+SettingsMenu::SettingsMenu(UiRenderer& uiRenderer, app::GameSettings& settings)
+    : device_(uiRenderer.device()), uiRenderer_(uiRenderer), settings_(settings) {
     widgets::Button gfxTab;
     gfxTab.text = "ГРАФИКА";
     widgets::Button ctrlTab;
@@ -68,7 +46,7 @@ SettingsMenu::SettingsMenu(
 
     initCategories();
     rebuildRows();
-    initPipelines();
+    textDescSet_ = uiRenderer_.allocateTextDescriptorSet();
 }
 
 SettingsMenu::~SettingsMenu() {
@@ -77,7 +55,6 @@ SettingsMenu::~SettingsMenu() {
     }
     destroyTextImage();
     destroyStagingBuffer();
-    destroyPipelines();
 }
 
 void SettingsMenu::initCategories() {
@@ -229,7 +206,6 @@ void SettingsMenu::setVisible(bool visible) {
                 r.dragging = false;
             }
         } else {
-            enterT_ = 0.0f;
             dirty_ = true;
         }
     }
@@ -243,12 +219,6 @@ void SettingsMenu::update(float dt) {
     const float k = std::min(1.0f, 14.0f * dt);
     currentAlpha_ += (targetA - currentAlpha_) * k;
     if (std::abs(currentAlpha_ - targetA) < 0.002f) currentAlpha_ = targetA;
-
-    if (visible_) {
-        enterT_ += dt;
-    } else {
-        enterT_ = 0.0f;
-    }
 
     if (listeningAction_.has_value()) {
         const float elapsed = globalTime_ - rebindStartTime_;
@@ -650,7 +620,6 @@ bool SettingsMenu::onMouseUp(float mx, float my, int button) {
                 scrollY_ = 0.0f;
                 listeningAction_.reset();
                 focusedRow_ = -1;
-                enterT_ = 0.0f;
                 rebuildRows();
             }
             return true;
@@ -705,265 +674,13 @@ bool SettingsMenu::onScroll(float mx, float my, float, float yOffset) {
 
 uint32_t SettingsMenu::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const {
     VkPhysicalDeviceMemoryProperties memProps{};
-    vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memProps);
+    vkGetPhysicalDeviceMemoryProperties(uiRenderer_.physicalDevice(), &memProps);
     for (uint32_t i = 0; i < memProps.memoryTypeCount; ++i) {
         if ((typeFilter & (1u << i)) && (memProps.memoryTypes[i].propertyFlags & properties) == properties) {
             return i;
         }
     }
     throw std::runtime_error("No suitable memory type for settings menu");
-}
-
-VkShaderModule SettingsMenu::createShaderModule(const std::vector<char>& code) const {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = code.size();
-    info.pCode = reinterpret_cast<const uint32_t*>(code.data());
-
-    VkShaderModule mod = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(device_, &info, nullptr, &mod) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu shader module");
-    }
-    return mod;
-}
-
-void SettingsMenu::initPipelines() {
-    VkDescriptorSetLayoutCreateInfo emptyLayoutInfo{};
-    emptyLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    if (vkCreateDescriptorSetLayout(device_, &emptyLayoutInfo, nullptr, &bgDescLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu bg descriptor set layout");
-    }
-
-    VkPushConstantRange bgPush{};
-    bgPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    bgPush.offset = 0;
-    bgPush.size = sizeof(RectPushConstants);
-
-    VkPipelineLayoutCreateInfo bgLayoutInfo{};
-    bgLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    bgLayoutInfo.setLayoutCount = 1;
-    bgLayoutInfo.pSetLayouts = &bgDescLayout_;
-    bgLayoutInfo.pushConstantRangeCount = 1;
-    bgLayoutInfo.pPushConstantRanges = &bgPush;
-
-    if (vkCreatePipelineLayout(device_, &bgLayoutInfo, nullptr, &bgPipelineLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu bg pipeline layout");
-    }
-
-    VkDescriptorSetLayoutBinding samplerBinding{};
-    samplerBinding.binding = 0;
-    samplerBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    samplerBinding.descriptorCount = 1;
-    samplerBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-
-    VkDescriptorSetLayoutCreateInfo textLayoutInfo{};
-    textLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    textLayoutInfo.bindingCount = 1;
-    textLayoutInfo.pBindings = &samplerBinding;
-
-    if (vkCreateDescriptorSetLayout(device_, &textLayoutInfo, nullptr, &textDescLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu text descriptor set layout");
-    }
-
-    VkPushConstantRange textPush{};
-    textPush.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-    textPush.offset = 0;
-    textPush.size = sizeof(TextPushConstants);
-
-    VkPipelineLayoutCreateInfo textPipeLayoutInfo{};
-    textPipeLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    textPipeLayoutInfo.setLayoutCount = 1;
-    textPipeLayoutInfo.pSetLayouts = &textDescLayout_;
-    textPipeLayoutInfo.pushConstantRangeCount = 1;
-    textPipeLayoutInfo.pPushConstantRanges = &textPush;
-
-    if (vkCreatePipelineLayout(device_, &textPipeLayoutInfo, nullptr, &textPipelineLayout_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu text pipeline layout");
-    }
-
-    VkDescriptorPoolSize poolSize{};
-    poolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSize.descriptorCount = 1;
-
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
-
-    if (vkCreateDescriptorPool(device_, &poolInfo, nullptr, &descPool_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu descriptor pool");
-    }
-
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = descPool_;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &textDescLayout_;
-
-    if (vkAllocateDescriptorSets(device_, &allocInfo, &textDescSet_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to allocate settings menu descriptor set");
-    }
-
-    VkSamplerCreateInfo samplerInfo{};
-    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    samplerInfo.magFilter = VK_FILTER_NEAREST;
-    samplerInfo.minFilter = VK_FILTER_NEAREST;
-    samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-
-    if (vkCreateSampler(device_, &samplerInfo, nullptr, &textSampler_) != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu sampler");
-    }
-
-    auto bgVertCode = readBinaryFile(shaderDir_ + "/hud_bg.vert.spv");
-    auto bgFragCode = readBinaryFile(shaderDir_ + "/hud_bg.frag.spv");
-    auto textVertCode = readBinaryFile(shaderDir_ + "/hud_text.vert.spv");
-    auto textFragCode = readBinaryFile(shaderDir_ + "/hud_text.frag.spv");
-
-    VkShaderModule bgVert = createShaderModule(bgVertCode);
-    VkShaderModule bgFrag = createShaderModule(bgFragCode);
-    VkShaderModule textVert = createShaderModule(textVertCode);
-    VkShaderModule textFrag = createShaderModule(textFragCode);
-
-    VkPipelineVertexInputStateCreateInfo emptyVertexInput{};
-    emptyVertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-    VkPipelineViewportStateCreateInfo viewportState{};
-    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewportState.viewportCount = 1;
-    viewportState.scissorCount = 1;
-
-    std::array<VkDynamicState, 2> dynStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynState{};
-    dynState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynState.dynamicStateCount = static_cast<uint32_t>(dynStates.size());
-    dynState.pDynamicStates = dynStates.data();
-
-    VkPipelineRasterizationStateCreateInfo rasterizer{};
-    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-    rasterizer.lineWidth = 1.0f;
-    rasterizer.cullMode = VK_CULL_MODE_NONE;
-    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-
-    VkPipelineMultisampleStateCreateInfo multisample{};
-    multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-    VkPipelineDepthStencilStateCreateInfo depthStencil{};
-    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = VK_FALSE;
-    depthStencil.depthWriteEnable = VK_FALSE;
-
-    VkPipelineColorBlendAttachmentState blendAttachment{};
-    blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    blendAttachment.blendEnable = VK_TRUE;
-    blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
-    blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
-
-    VkPipelineColorBlendStateCreateInfo colorBlend{};
-    colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    colorBlend.attachmentCount = 1;
-    colorBlend.pAttachments = &blendAttachment;
-
-    VkPipelineShaderStageCreateInfo bgStages[2]{};
-    bgStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    bgStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    bgStages[0].module = bgVert;
-    bgStages[0].pName = "main";
-    bgStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    bgStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    bgStages[1].module = bgFrag;
-    bgStages[1].pName = "main";
-
-    VkGraphicsPipelineCreateInfo bgPipeInfo{};
-    bgPipeInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    bgPipeInfo.stageCount = 2;
-    bgPipeInfo.pStages = bgStages;
-    bgPipeInfo.pVertexInputState = &emptyVertexInput;
-    bgPipeInfo.pInputAssemblyState = &inputAssembly;
-    bgPipeInfo.pViewportState = &viewportState;
-    bgPipeInfo.pRasterizationState = &rasterizer;
-    bgPipeInfo.pMultisampleState = &multisample;
-    bgPipeInfo.pDepthStencilState = &depthStencil;
-    bgPipeInfo.pColorBlendState = &colorBlend;
-    bgPipeInfo.pDynamicState = &dynState;
-    bgPipeInfo.layout = bgPipelineLayout_;
-    bgPipeInfo.renderPass = renderPass_;
-    bgPipeInfo.subpass = 0;
-
-    VkResult r1 = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &bgPipeInfo, nullptr, &bgPipeline_);
-
-    VkPipelineShaderStageCreateInfo textStages[2]{};
-    textStages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    textStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    textStages[0].module = textVert;
-    textStages[0].pName = "main";
-    textStages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    textStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    textStages[1].module = textFrag;
-    textStages[1].pName = "main";
-
-    VkGraphicsPipelineCreateInfo textPipeInfo = bgPipeInfo;
-    textPipeInfo.pStages = textStages;
-    textPipeInfo.layout = textPipelineLayout_;
-
-    VkResult r2 = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &textPipeInfo, nullptr, &textPipeline_);
-
-    vkDestroyShaderModule(device_, textFrag, nullptr);
-    vkDestroyShaderModule(device_, textVert, nullptr);
-    vkDestroyShaderModule(device_, bgFrag, nullptr);
-    vkDestroyShaderModule(device_, bgVert, nullptr);
-
-    if (r1 != VK_SUCCESS || r2 != VK_SUCCESS) {
-        throw std::runtime_error("Failed to create settings menu graphics pipelines");
-    }
-}
-
-void SettingsMenu::destroyPipelines() {
-    if (textPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device_, textPipeline_, nullptr);
-        textPipeline_ = VK_NULL_HANDLE;
-    }
-    if (bgPipeline_ != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device_, bgPipeline_, nullptr);
-        bgPipeline_ = VK_NULL_HANDLE;
-    }
-    if (textPipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device_, textPipelineLayout_, nullptr);
-        textPipelineLayout_ = VK_NULL_HANDLE;
-    }
-    if (bgPipelineLayout_ != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device_, bgPipelineLayout_, nullptr);
-        bgPipelineLayout_ = VK_NULL_HANDLE;
-    }
-    if (textSampler_ != VK_NULL_HANDLE) {
-        vkDestroySampler(device_, textSampler_, nullptr);
-        textSampler_ = VK_NULL_HANDLE;
-    }
-    if (descPool_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorPool(device_, descPool_, nullptr);
-        descPool_ = VK_NULL_HANDLE;
-    }
-    if (textDescLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device_, textDescLayout_, nullptr);
-        textDescLayout_ = VK_NULL_HANDLE;
-    }
-    if (bgDescLayout_ != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(device_, bgDescLayout_, nullptr);
-        bgDescLayout_ = VK_NULL_HANDLE;
-    }
 }
 
 void SettingsMenu::ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex) {
@@ -1091,21 +808,7 @@ void SettingsMenu::ensureTextImage(uint32_t w, uint32_t h) {
         throw std::runtime_error("Failed to create settings menu text ImageView");
     }
 
-    VkDescriptorImageInfo descImg{};
-    descImg.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    descImg.imageView = textView_;
-    descImg.sampler = textSampler_;
-
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = textDescSet_;
-    write.dstBinding = 0;
-    write.dstArrayElement = 0;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.descriptorCount = 1;
-    write.pImageInfo = &descImg;
-
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    uiRenderer_.updateTextDescriptorSet(textDescSet_, textView_);
 
     textWidth_ = w;
     textHeight_ = h;
@@ -1201,9 +904,13 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
                 vx = static_cast<int>(r.valueBounds.x);
             }
 
-            const bool isListening = listeningAction_.has_value() && r.kind == RowKind::KeyRebind && *listeningAction_ == r.action;
+            const bool isListening = listeningAction_.has_value() &&
+                                     r.kind == RowKind::KeyRebind &&
+                                     *listeningAction_ == r.action;
 
-            const uint32_t vc = isListening ? packRgba(120, 200, 255) : (isFocused ? packRgba(255, 215, 0) : packRgba(170, 185, 205));
+            const uint32_t vc = isListening
+                ? packRgba(120, 200, 255)
+                : (isFocused ? packRgba(255, 215, 0) : packRgba(170, 185, 205));
             font::drawString(pixels, uw, uh, vx, ty, scale, val, vc);
         }
     }
@@ -1225,7 +932,12 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     toDst.srcAccessMask = textLayoutReady_ ? VK_ACCESS_SHADER_READ_BIT : 0;
     toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
+    vkCmdPipelineBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0, 0, nullptr, 0, nullptr, 1, &toDst
+    );
 
     VkBufferImageCopy copyRegion{};
     copyRegion.bufferOffset = 0;
@@ -1238,7 +950,14 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     copyRegion.imageOffset = {0, 0, 0};
     copyRegion.imageExtent = {uw, uh, 1};
 
-    vkCmdCopyBufferToImage(cmd, stagingBuffer_[frameIndex], textImage_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
+    vkCmdCopyBufferToImage(
+        cmd,
+        stagingBuffer_[frameIndex],
+        textImage_,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1,
+        &copyRegion
+    );
 
     VkImageMemoryBarrier toShader{};
     toShader.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1255,7 +974,12 @@ void SettingsMenu::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint3
     toShader.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     toShader.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShader);
+    vkCmdPipelineBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        0, 0, nullptr, 0, nullptr, 1, &toShader
+    );
 
     textLayoutReady_ = true;
     dirty_ = false;
@@ -1270,54 +994,49 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
 
     const float fw = static_cast<float>(extent_.width);
     const float fh = static_cast<float>(extent_.height);
-
-    auto toNdcRect = [&](const widgets::Rect& r) {
-        std::array<float, 4> ndc{};
-        ndc[0] = (r.x / fw) * 2.0f - 1.0f;
-        ndc[1] = (r.y / fh) * 2.0f - 1.0f;
-        ndc[2] = ((r.x + r.w) / fw) * 2.0f - 1.0f;
-        ndc[3] = ((r.y + r.h) / fh) * 2.0f - 1.0f;
-        return ndc;
-    };
-    auto drawRect = [&](const widgets::Rect& r, float cr, float cg, float cb, float ca) {
-        const auto n = toNdcRect(r);
-        RectPushConstants pc{};
-        pc.rectMinNdc[0] = n[0]; pc.rectMinNdc[1] = n[1];
-        pc.rectMaxNdc[0] = n[2]; pc.rectMaxNdc[1] = n[3];
-        pc.bgColor[0] = cr; pc.bgColor[1] = cg; pc.bgColor[2] = cb; pc.bgColor[3] = ca;
-        vkCmdPushConstants(cmd, bgPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
-        vkCmdDraw(cmd, 6, 1, 0, 0);
-    };
-    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bgPipeline_);
-
     const float pa = std::clamp(currentAlpha_, 0.0f, 1.0f);
 
     if (pa > 0.001f) {
-        drawRect({0, 0, fw, fh}, 0.0f, 0.0f, 0.0f, 0.55f * pa);
+        uiRenderer_.drawRect(cmd, extent_, {0, 0, fw, fh}, {0.0f, 0.0f, 0.0f, 0.55f * pa});
     }
     if (!visible_) return;
 
-    drawRect({panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2},
-             0.20f, 0.35f, 0.55f, 0.85f * pa);
-    drawRect(panelBounds_, 0.05f, 0.06f, 0.09f, 0.86f * pa);
+    uiRenderer_.drawRect(cmd, extent_,
+        {panelBounds_.x - 1, panelBounds_.y - 1, panelBounds_.w + 2, panelBounds_.h + 2},
+        {0.20f, 0.35f, 0.55f, 0.85f * pa});
+    uiRenderer_.drawRect(cmd, extent_, panelBounds_, {0.05f, 0.06f, 0.09f, 0.86f * pa});
+
+    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
 
     for (size_t i = 0; i < tabButtons_.size(); ++i) {
         const auto& t = tabButtons_[i];
-        if ((i == 0 && activeTab_ == TabId::Graphics) || (i == 1 && activeTab_ == TabId::Controls)) {
-            drawRect(t.bounds, 0.16f, 0.28f, 0.42f, 0.92f * pa);
-            drawRect({t.bounds.x, t.bounds.y + t.bounds.h - 2.0f, t.bounds.w, 2.0f}, 0.45f, 0.75f, 0.98f, 0.95f * pa);
+        const bool isActive = (i == 0 && activeTab_ == TabId::Graphics) ||
+                              (i == 1 && activeTab_ == TabId::Controls);
+        if (isActive) {
+            uiRenderer_.drawRect(cmd, extent_, t.bounds, {0.16f, 0.28f, 0.42f, 0.92f * pa});
+            uiRenderer_.drawRect(cmd, extent_,
+                {t.bounds.x, t.bounds.y + t.bounds.h - 2.0f, t.bounds.w, 2.0f},
+                {0.45f, 0.75f, 0.98f, 0.95f * pa});
         } else {
             const float h = tabHoverAnim_[i];
-            drawRect(t.bounds,lerp(0.11f, 0.18f, h), lerp(0.13f, 0.20f, h), lerp(0.17f, 0.26f, h), lerp(0.85f, 0.88f, h) * pa);
+            uiRenderer_.drawRect(cmd, extent_, t.bounds, {
+                lerp(0.11f, 0.18f, h),
+                lerp(0.13f, 0.20f, h),
+                lerp(0.17f, 0.26f, h),
+                lerp(0.85f, 0.88f, h) * pa
+            });
         }
     }
 
     {
         const float h = backHoverAnim_;
         const float p = backButton_.pressed ? 1.0f : 0.0f;
-        drawRect(backButton_.bounds, lerp(lerp(0.16f, 0.24f, h), 0.12f, p), lerp(lerp(0.18f, 0.27f, h), 0.14f, p), lerp(lerp(0.22f, 0.33f, h), 0.18f, p), lerp(lerp(0.92f, 0.96f, h), 1.00f, p) * pa);
+        uiRenderer_.drawRect(cmd, extent_, backButton_.bounds, {
+            lerp(lerp(0.16f, 0.24f, h), 0.12f, p),
+            lerp(lerp(0.18f, 0.27f, h), 0.14f, p),
+            lerp(lerp(0.22f, 0.33f, h), 0.18f, p),
+            lerp(lerp(0.92f, 0.96f, h), 1.00f, p) * pa
+        });
     }
 
     const float focusPulse = 0.88f + 0.12f * std::sin(globalTime_ * 6.0f);
@@ -1325,21 +1044,29 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
     for (size_t i = 0; i < rows_.size(); ++i) {
         const auto& r = rows_[i];
         const auto& a = rowAnims_[i];
-        if (r.bounds.y + r.bounds.h < contentBounds_.y || r.bounds.y > contentBounds_.y + contentBounds_.h) continue;
+        if (r.bounds.y + r.bounds.h < contentBounds_.y ||
+            r.bounds.y > contentBounds_.y + contentBounds_.h) continue;
 
         if (a.focusT > 0.01f) {
-            drawRect({r.bounds.x - 2, r.bounds.y - 2, r.bounds.w + 4, r.bounds.h + 4}, 0.35f, 0.65f, 0.95f, 0.95f * pa * a.focusT * focusPulse);
+            uiRenderer_.drawRect(cmd, extent_,
+                {r.bounds.x - 2, r.bounds.y - 2, r.bounds.w + 4, r.bounds.h + 4},
+                {0.35f, 0.65f, 0.95f, 0.95f * pa * a.focusT * focusPulse});
         }
 
         if (r.kind == RowKind::CategoryHeader) {
-            drawRect(r.bounds, lerp(0.13f, 0.17f, a.hoverT), lerp(0.16f, 0.21f, a.hoverT), lerp(0.22f, 0.28f, a.hoverT), 0.90f * pa);
+            uiRenderer_.drawRect(cmd, extent_, r.bounds, {
+                lerp(0.13f, 0.17f, a.hoverT),
+                lerp(0.16f, 0.21f, a.hoverT),
+                lerp(0.22f, 0.28f, a.hoverT),
+                0.90f * pa
+            });
         } else {
             const float cr = lerp(lerp(0.09f, 0.14f, a.hoverT), 0.06f, a.pressT);
             const float cg = lerp(lerp(0.11f, 0.16f, a.hoverT), 0.08f, a.pressT);
             const float cb = lerp(lerp(0.15f, 0.21f, a.hoverT), 0.12f, a.pressT);
-            drawRect(r.bounds, cr, cg, cb, 0.80f * pa);
+            uiRenderer_.drawRect(cmd, extent_, r.bounds, {cr, cg, cb, 0.80f * pa});
 
-            drawRect(r.valueBounds, 0.06f, 0.07f, 0.10f, 0.90f * pa);
+            uiRenderer_.drawRect(cmd, extent_, r.valueBounds, {0.06f, 0.07f, 0.10f, 0.90f * pa});
 
             if (r.kind == RowKind::BrightnessSlider ||
                 r.kind == RowKind::FovSlider ||
@@ -1348,11 +1075,11 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
                 if (frac > 0.001f) {
                     widgets::Rect fill = r.valueBounds;
                     fill.w = r.valueBounds.w * std::clamp(frac, 0.0f, 1.0f);
-                    drawRect(fill, 0.22f, 0.45f, 0.68f, 0.75f * pa);
+                    uiRenderer_.drawRect(cmd, extent_, fill, {0.22f, 0.45f, 0.68f, 0.75f * pa});
 
                     if (fill.w > 2.0f) {
                         widgets::Rect thumb{fill.x + fill.w - 2.0f, r.valueBounds.y, 2.0f, r.valueBounds.h};
-                        drawRect(thumb, 0.62f, 0.82f, 0.98f, 0.95f * pa);
+                        uiRenderer_.drawRect(cmd, extent_, thumb, {0.62f, 0.82f, 0.98f, 0.95f * pa});
                     }
                 }
             }
@@ -1365,23 +1092,16 @@ void SettingsMenu::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) 
             contentBounds_.x + contentBounds_.w - trackW,
             contentBounds_.y, trackW, contentBounds_.h
         };
-        drawRect(track, 0.12f, 0.13f, 0.16f, 0.65f * pa);
+        uiRenderer_.drawRect(cmd, extent_, track, {0.12f, 0.13f, 0.16f, 0.65f * pa});
 
         const float totalH = contentBounds_.h + maxScrollY_;
         const float thumbH = std::max(20.0f, contentBounds_.h * (contentBounds_.h / totalH));
         const float thumbY = contentBounds_.y + (scrollY_ / maxScrollY_) * (contentBounds_.h - thumbH);
-        drawRect({track.x, thumbY, trackW, thumbH}, 0.45f, 0.49f, 0.57f, 0.85f * pa);
+        uiRenderer_.drawRect(cmd, extent_, {track.x, thumbY, trackW, thumbH}, {0.45f, 0.49f, 0.57f, 0.85f * pa});
     }
 
     if (textLayoutReady_) {
-        TextPushConstants tpc{};
-        tpc.rectMinNdc[0] = -1.0f; tpc.rectMinNdc[1] = -1.0f;
-        tpc.rectMaxNdc[0] =  1.0f; tpc.rectMaxNdc[1] =  1.0f;
-
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, textPipelineLayout_, 0, 1, &textDescSet_, 0, nullptr);
-        vkCmdPushConstants(cmd, textPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(tpc), &tpc);
-        vkCmdDraw(cmd, 6, 1, 0, 0);
+        uiRenderer_.drawTextQuad(cmd, textDescSet_, -1.0f, -1.0f, 1.0f, 1.0f);
     }
 }
 
