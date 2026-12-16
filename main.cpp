@@ -5,8 +5,10 @@
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/screens/pause_menu.hpp"
 #include "ui/screens/settings_menu.hpp"
+#include "ui/screens/world_hud.hpp"
 #include "ui/ui_types.hpp"
 #include "world/raycast.hpp"
+#include "world/voxel_format.hpp"
 #include "world/world.hpp"
 #include "world/gen/biome_dump.hpp"
 #include "world/gen/biome.hpp"
@@ -52,6 +54,13 @@ bool isBindingPressed(GLFWwindow* window, const app::KeyBinding& b) {
     return b.code != GLFW_KEY_UNKNOWN && glfwGetKey(window, b.code) == GLFW_PRESS;
 }
 
+void syncWorldHudVisibility(AppContext* ctx) {
+    if (!ctx || !ctx->renderer) return;
+    if (auto* worldHud = ctx->renderer->uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+        worldHud->setVisible(ctx->cursorCaptured);
+    }
+}
+
 void setPauseState(AppContext* ctx, bool paused) {
     if (!ctx || !ctx->window) return;
     ctx->cursorCaptured = !paused;
@@ -62,6 +71,7 @@ void setPauseState(AppContext* ctx, bool paused) {
         if (!paused) {
             ctx->renderer->uiManager().setSettingsMenuVisible(false);
         }
+        syncWorldHudVisibility(ctx);
     }
 }
 
@@ -72,6 +82,7 @@ void openSettingsFromPause(AppContext* ctx) {
     glfwSetInputMode(ctx->window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     ctx->renderer->uiManager().setPauseMenuVisible(false);
     ctx->renderer->uiManager().setSettingsMenuVisible(true);
+    syncWorldHudVisibility(ctx);
 }
 
 void returnToPauseFromSettings(AppContext* ctx) {
@@ -93,6 +104,15 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
 
     if (action == GLFW_PRESS && ctx->renderer && ctx->renderer->uiManager().onKeyDown(key, mods)) {
         return;
+    }
+
+    if (action == GLFW_PRESS && ctx->cursorCaptured && ctx->renderer) {
+        if (key >= GLFW_KEY_1 && key <= GLFW_KEY_7) {
+            if (auto* worldHud = ctx->renderer->uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+                worldHud->setActiveSlot(key - GLFW_KEY_1);
+                return;
+            }
+        }
     }
 
     if (action == GLFW_PRESS && ctx->settings && ctx->cursorCaptured) {
@@ -171,7 +191,17 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
 
 void scrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
-    if (!ctx || ctx->cursorCaptured || !ctx->renderer) return;
+    if (!ctx || !ctx->renderer) return;
+
+    if (ctx->cursorCaptured) {
+        const int delta = (yoffset > 0.0) ? -1 : ((yoffset < 0.0) ? 1 : 0);
+        if (delta != 0) {
+            if (auto* worldHud = ctx->renderer->uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+                worldHud->setActiveSlot(worldHud->activeSlot() + delta);
+            }
+        }
+        return;
+    }
 
     double mx = 0.0;
     double my = 0.0;
@@ -333,10 +363,20 @@ int main() {
             if (ctx.placeRequested) {
                 ctx.placeRequested = false;
                 if (hit.hit) {
-                    int px = hit.bx + hit.nx, py = hit.by + hit.ny, pz = hit.bz + hit.nz;
-                    glm::ivec3 camVoxel(static_cast<int>(std::floor(camera.pos.x)), static_cast<int>(std::floor(camera.pos.y)), static_cast<int>(std::floor(camera.pos.z)));
-                    if (glm::ivec3(px, py, pz) != camVoxel)
-                        world.setBlock(px, py, pz, world::BlockType::Stone);
+                    int px = hit.bx + hit.nx;
+                    int py = hit.by + hit.ny;
+                    int pz = hit.bz + hit.nz;
+                    glm::ivec3 camVoxel(
+                        static_cast<int>(std::floor(camera.pos.x)),
+                        static_cast<int>(std::floor(camera.pos.y)),
+                        static_cast<int>(std::floor(camera.pos.z)));
+                    if (glm::ivec3(px, py, pz) != camVoxel) {
+                        world::BlockType selected = world::BlockType::Stone;
+                        if (auto* worldHud = renderer.uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+                            selected = worldHud->currentBlock();
+                        }
+                        world.setBlock(px, py, pz, selected);
+                    }
                 }
             }
 

@@ -2,6 +2,7 @@
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/screens/pause_menu.hpp"
 #include "ui/screens/settings_menu.hpp"
+#include "ui/screens/world_hud.hpp"
 #include "ui/ui_renderer.hpp"
 
 #include <iostream>
@@ -95,6 +96,7 @@ void VulkanRenderer::initVulkan() {
 
     uiRenderer_ = std::make_unique<ui::UiRenderer>(physicalDevice_, device_, hudRenderPass_, shaderDir_);
 
+    uiManager_.addLayer(std::make_unique<ui::WorldHud>(*uiRenderer_));
     uiManager_.addLayer(std::make_unique<ui::DebugHud>(
         physicalDevice_, device_, graphicsQueue_, graphicsQueueFamily_, shaderDir_, *uiRenderer_
     ));

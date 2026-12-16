@@ -1,6 +1,7 @@
 #include "core/vulkan.hpp"
 #include "ui/screens/pause_menu.hpp"
 #include "ui/screens/settings_menu.hpp"
+#include "ui/screens/world_hud.hpp"
 
 #include <algorithm>
 #include <array>
@@ -363,6 +364,11 @@ void VulkanRenderer::recordCommandBuffer(
         uiManager_.updateTextures(cmd, metrics, currentFrame_);
         lastHudUpdateTime_ = now;
     } else {
+        if (auto* worldHud = uiManager_.getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+            if (worldHud->wantsFrame()) {
+                worldHud->updateTexture(cmd, metrics, currentFrame_);
+            }
+        }
         if (auto* pause = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
             if (pause->wantsFrame()) {
                 pause->updateTexture(cmd, metrics, currentFrame_);
@@ -401,7 +407,11 @@ void VulkanRenderer::recordCommandBuffer(
             static_cast<float>(hizWidth_),
             static_cast<float>(hizHeight_));
         pc.camAngVel = glm::vec4(camAngularVel.x, camAngularVel.y, 0.0f, 0.0f);
-        pc.hizParams = glm::vec4(static_cast<float>(hizMipCount_), 0.0f, 0.0f, drawIndirectCountSupported_ ? 1.0f : 0.0f);
+        pc.hizParams = glm::vec4(
+            static_cast<float>(hizMipCount_),
+            0.0f,
+            0.0f,
+            drawIndirectCountSupported_ ? 1.0f : 0.0f);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &computeDescSets_[currentFrame_], 0, nullptr);
@@ -599,6 +609,12 @@ void VulkanRenderer::recordCommandBuffer(
 
     vkCmdSetViewport(cmd, 0, 1, &vp);
     vkCmdSetScissor(cmd, 0, 1, &sc);
+
+    if (auto* worldHud = uiManager_.getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+        if (worldHud->isVisible()) {
+            worldHud->renderInRenderPass(cmd, metrics);
+        }
+    }
 
     if (auto* debugHud = uiManager_.getLayer<ui::DebugHud>(ui::UiLayer::DebugF3)) {
         if (debugHud->isVisible()) {

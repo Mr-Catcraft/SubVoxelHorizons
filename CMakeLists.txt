@@ -96,6 +96,8 @@ add_executable(VulkanGame
     ui/screens/pause_menu.cpp
     ui/screens/settings_menu.hpp
     ui/screens/settings_menu.cpp
+    ui/screens/world_hud.hpp
+    ui/screens/world_hud.cpp
 
     platform/system_info.cpp
     platform/system_info.hpp
