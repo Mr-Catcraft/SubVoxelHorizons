@@ -3,7 +3,7 @@
 #include "world/gen/climate.hpp"
 #include "world/gen/biome.hpp"
 #include "world/gen/noise.hpp"
-#include "world/voxel_format.hpp"
+#include "block/voxel_format.hpp"
 
 #include <cstdint>
 

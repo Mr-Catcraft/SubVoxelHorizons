@@ -1,4 +1,7 @@
 #include "core/vulkan.hpp"
+#include "entity/entity.hpp"
+#include "entity/entity_manager.hpp"
+#include "block/item.hpp"
 #include "ui/screens/pause_menu.hpp"
 #include "ui/screens/settings_menu.hpp"
 #include "ui/screens/world_hud.hpp"
@@ -351,6 +354,111 @@ void VulkanRenderer::recordHiZBuild(VkCommandBuffer cmd) {
     }
 }
 
+void VulkanRenderer::ensureItemVertexBuffer(VkDeviceSize requiredBytes) {
+    if (itemVertexBuffer_ != VK_NULL_HANDLE && itemVertexCapacity_ >= requiredBytes) return;
+
+    VkDeviceSize newCap = 256 * 1024;
+    while (newCap < requiredBytes) newCap *= 2;
+
+    if (itemVertexMapped_) { vkUnmapMemory(device_, itemVertexMemory_); itemVertexMapped_ = nullptr; }
+    if (itemVertexBuffer_) { vkDestroyBuffer(device_, itemVertexBuffer_, nullptr); itemVertexBuffer_ = VK_NULL_HANDLE; }
+    if (itemVertexMemory_) { vkFreeMemory(device_, itemVertexMemory_, nullptr); itemVertexMemory_ = VK_NULL_HANDLE; }
+
+    VkBufferCreateInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bi.size = newCap;
+    bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(device_, &bi, nullptr, &itemVertexBuffer_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create item vertex buffer");
+    }
+
+    VkMemoryRequirements memReq{};
+    vkGetBufferMemoryRequirements(device_, itemVertexBuffer_, &memReq);
+
+    VkMemoryAllocateInfo ai{};
+    ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    ai.allocationSize = memReq.size;
+    ai.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (vkAllocateMemory(device_, &ai, nullptr, &itemVertexMemory_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to allocate item vertex memory");
+    }
+    vkBindBufferMemory(device_, itemVertexBuffer_, itemVertexMemory_, 0);
+    if (vkMapMemory(device_, itemVertexMemory_, 0, newCap, 0, &itemVertexMapped_) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to map item vertex memory");
+    }
+    itemVertexCapacity_ = newCap;
+}
+
+void VulkanRenderer::destroyItemVertexBuffer() {
+    if (itemVertexMapped_) { vkUnmapMemory(device_, itemVertexMemory_); itemVertexMapped_ = nullptr; }
+    if (itemVertexBuffer_) { vkDestroyBuffer(device_, itemVertexBuffer_, nullptr); itemVertexBuffer_ = VK_NULL_HANDLE; }
+    if (itemVertexMemory_) { vkFreeMemory(device_, itemVertexMemory_, nullptr); itemVertexMemory_ = VK_NULL_HANDLE; }
+    itemVertexCapacity_ = 0;
+    itemVertexCount_ = 0;
+}
+
+void VulkanRenderer::buildItemVertices(const world::EntityManager* entities) {
+    itemVertexCount_ = 0;
+    if (!entities) return;
+
+    const auto& list = entities->entities();
+    if (list.empty()) return;
+
+    const VkDeviceSize needed = static_cast<VkDeviceSize>(list.size()) * 36u * sizeof(ItemVertex);
+    if (needed > itemVertexCapacity_) {
+        ensureItemVertexBuffer(needed);
+    }
+    if (!itemVertexMapped_) return;
+
+    ItemVertex* dst = static_cast<ItemVertex*>(itemVertexMapped_);
+    uint32_t count = 0;
+
+    auto pushVert = [&](float px, float py, float pz, float nx, float ny, float nz, float r, float g, float b) {
+        ItemVertex& v = dst[count++];
+        v.px = px; v.py = py; v.pz = pz;
+        v.nx = nx; v.ny = ny; v.nz = nz;
+        v.r = r; v.g = g; v.b = b;
+    };
+
+    for (const auto& e : list) {
+        if (!e->alive || e->type() != world::EntityType::Item) continue;
+        auto* item = static_cast<const world::ItemEntity*>(e.get());
+        if (item->stack.empty()) continue;
+
+        const auto& def = world::itemDef(item->stack.id);
+        const float r = def.r / 255.0f;
+        const float g = def.g / 255.0f;
+        const float b = def.b / 255.0f;
+
+        constexpr float kHalf = 0.125f;
+        const float x0 = item->position.x - kHalf, x1 = item->position.x + kHalf;
+        const float y0 = item->position.y - kHalf, y1 = item->position.y + kHalf;
+        const float z0 = item->position.z - kHalf, z1 = item->position.z + kHalf;
+
+        pushVert(x1,y0,z0, 1,0,0, r,g,b); pushVert(x1,y1,z0, 1,0,0, r,g,b); pushVert(x1,y1,z1, 1,0,0, r,g,b);
+        pushVert(x1,y0,z0, 1,0,0, r,g,b); pushVert(x1,y1,z1, 1,0,0, r,g,b); pushVert(x1,y0,z1, 1,0,0, r,g,b);
+
+        pushVert(x0,y0,z1, -1,0,0, r,g,b); pushVert(x0,y1,z1, -1,0,0, r,g,b); pushVert(x0,y1,z0, -1,0,0, r,g,b);
+        pushVert(x0,y0,z1, -1,0,0, r,g,b); pushVert(x0,y1,z0, -1,0,0, r,g,b); pushVert(x0,y0,z0, -1,0,0, r,g,b);
+
+        pushVert(x0,y1,z0, 0,1,0, r,g,b); pushVert(x0,y1,z1, 0,1,0, r,g,b); pushVert(x1,y1,z1, 0,1,0, r,g,b);
+        pushVert(x0,y1,z0, 0,1,0, r,g,b); pushVert(x1,y1,z1, 0,1,0, r,g,b); pushVert(x1,y1,z0, 0,1,0, r,g,b);
+
+        pushVert(x0,y0,z1, 0,-1,0, r,g,b); pushVert(x0,y0,z0, 0,-1,0, r,g,b); pushVert(x1,y0,z0, 0,-1,0, r,g,b);
+        pushVert(x0,y0,z1, 0,-1,0, r,g,b); pushVert(x1,y0,z0, 0,-1,0, r,g,b); pushVert(x1,y0,z1, 0,-1,0, r,g,b);
+
+        pushVert(x0,y0,z1, 0,0,1, r,g,b); pushVert(x1,y0,z1, 0,0,1, r,g,b); pushVert(x1,y1,z1, 0,0,1, r,g,b);
+        pushVert(x0,y0,z1, 0,0,1, r,g,b); pushVert(x1,y1,z1, 0,0,1, r,g,b); pushVert(x0,y1,z1, 0,0,1, r,g,b);
+
+        pushVert(x1,y0,z0, 0,0,-1, r,g,b); pushVert(x0,y0,z0, 0,0,-1, r,g,b); pushVert(x0,y1,z0, 0,0,-1, r,g,b);
+        pushVert(x1,y0,z0, 0,0,-1, r,g,b); pushVert(x0,y1,z0, 0,0,-1, r,g,b); pushVert(x1,y1,z0, 0,0,-1, r,g,b);
+    }
+
+    itemVertexCount_ = count;
+}
+
 void VulkanRenderer::recordCommandBuffer(
     VkCommandBuffer cmd, uint32_t imageIndex, const glm::mat4& viewProj,
     const glm::vec3& camPos, const glm::vec2& camAngularVel, const glm::vec4& highlightBlock,
@@ -365,19 +473,13 @@ void VulkanRenderer::recordCommandBuffer(
         lastHudUpdateTime_ = now;
     } else {
         if (auto* worldHud = uiManager_.getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-            if (worldHud->wantsFrame()) {
-                worldHud->updateTexture(cmd, metrics, currentFrame_);
-            }
+            if (worldHud->wantsFrame()) worldHud->updateTexture(cmd, metrics, currentFrame_);
         }
         if (auto* pause = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
-            if (pause->wantsFrame()) {
-                pause->updateTexture(cmd, metrics, currentFrame_);
-            }
+            if (pause->wantsFrame()) pause->updateTexture(cmd, metrics, currentFrame_);
         }
         if (auto* settingsMenu = uiManager_.getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu)) {
-            if (settingsMenu->wantsFrame()) {
-                settingsMenu->updateTexture(cmd, metrics, currentFrame_);
-            }
+            if (settingsMenu->wantsFrame()) settingsMenu->updateTexture(cmd, metrics, currentFrame_);
         }
     }
 
@@ -390,10 +492,12 @@ void VulkanRenderer::recordCommandBuffer(
 
     VkMemoryBarrier hostBar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     hostBar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-    hostBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    hostBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                          | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
     vkCmdPipelineBarrier(cmd,
         VK_PIPELINE_STAGE_HOST_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
+        | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
         0, 1, &hostBar, 0, nullptr, 0, nullptr);
 
     if (totalChunks_ > 0 && computePipeline_ != VK_NULL_HANDLE) {
@@ -474,6 +578,18 @@ void VulkanRenderer::recordCommandBuffer(
             vkCmdDrawIndirect(cmd, indirectBuffer_, frameOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
         }
 
+        if (itemVertexCount_ > 0 && itemPipeline_ != VK_NULL_HANDLE && itemVertexBuffer_ != VK_NULL_HANDLE) {
+            ItemPushConstants ipc{};
+            ipc.viewProj = viewProj;
+            ipc.sunDirAndAmbient = glm::vec4(glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f)), 0.35f);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, itemPipeline_);
+            vkCmdPushConstants(cmd, itemPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ipc), &ipc);
+            VkDeviceSize off = 0;
+            vkCmdBindVertexBuffers(cmd, 0, 1, &itemVertexBuffer_, &off);
+            vkCmdDraw(cmd, itemVertexCount_, 1, 0, 0);
+        }
+
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
         if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
@@ -540,26 +656,14 @@ void VulkanRenderer::recordCommandBuffer(
     const bool menuOverlayActive = pauseVisible || settingsVisible;
 
     if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE) {
-        transitionImageLayoutCmd(
-            cmd,
-            swapchainImages_[imageIndex],
-            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_ACCESS_TRANSFER_READ_BIT,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT
-        );
-        transitionImageLayoutCmd(
-            cmd,
-            blurSourceImage_,
-            VK_IMAGE_LAYOUT_UNDEFINED,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            0,
-            VK_ACCESS_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT
-        );
+        transitionImageLayoutCmd(cmd, swapchainImages_[imageIndex],
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        transitionImageLayoutCmd(cmd, blurSourceImage_,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
         VkImageCopy copyRegion{};
         copyRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -567,36 +671,17 @@ void VulkanRenderer::recordCommandBuffer(
         copyRegion.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copyRegion.dstOffset = {0, 0, 0};
         copyRegion.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
-        vkCmdCopyImage(
-            cmd,
-            swapchainImages_[imageIndex],
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            blurSourceImage_,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            1,
-            &copyRegion
-        );
+        vkCmdCopyImage(cmd, swapchainImages_[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            blurSourceImage_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 
-        transitionImageLayoutCmd(
-            cmd,
-            blurSourceImage_,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_ACCESS_TRANSFER_WRITE_BIT,
-            VK_ACCESS_SHADER_READ_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-        );
-        transitionImageLayoutCmd(
-            cmd,
-            swapchainImages_[imageIndex],
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_ACCESS_TRANSFER_READ_BIT,
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-        );
+        transitionImageLayoutCmd(cmd, blurSourceImage_,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        transitionImageLayoutCmd(cmd, swapchainImages_[imageIndex],
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     }
 
     VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -611,15 +696,11 @@ void VulkanRenderer::recordCommandBuffer(
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
     if (auto* worldHud = uiManager_.getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-        if (worldHud->isVisible()) {
-            worldHud->renderInRenderPass(cmd, metrics);
-        }
+        if (worldHud->isVisible()) worldHud->renderInRenderPass(cmd, metrics);
     }
 
     if (auto* debugHud = uiManager_.getLayer<ui::DebugHud>(ui::UiLayer::DebugF3)) {
-        if (debugHud->isVisible()) {
-            debugHud->renderInRenderPass(cmd, metrics);
-        }
+        if (debugHud->isVisible()) debugHud->renderInRenderPass(cmd, metrics);
     }
 
     if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
@@ -635,12 +716,8 @@ void VulkanRenderer::recordCommandBuffer(
         vkCmdPushConstants(cmd, uiBlurPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(blurPc), &blurPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);
 
-        if (pauseVisible) {
-            pauseMenu->renderInRenderPass(cmd, metrics);
-        }
-        if (settingsVisible) {
-            settingsMenu->renderInRenderPass(cmd, metrics);
-        }
+        if (pauseVisible) pauseMenu->renderInRenderPass(cmd, metrics);
+        if (settingsVisible) settingsMenu->renderInRenderPass(cmd, metrics);
     }
 
     vkCmdEndRenderPass(cmd);
@@ -654,7 +731,9 @@ void VulkanRenderer::recordCommandBuffer(
 bool VulkanRenderer::drawFrame(
     const glm::mat4& viewProj, const glm::vec3& camPos,
     const glm::vec2& camAngularVel,
-    const world::World& world, ui::DebugMetrics& metrics, const glm::vec4& highlightBlock)
+    const world::World& world, ui::DebugMetrics& metrics,
+    const glm::vec4& highlightBlock,
+    const world::EntityManager* entities)
 {
     ++frameCounter_;
     collectRetiredBuffers(false);
@@ -691,6 +770,8 @@ bool VulkanRenderer::drawFrame(
     metrics.renderedVertices = worldQuads * 6u;
     metrics.drawCalls = (totalChunks_ > 0 && quadSsbo_ != VK_NULL_HANDLE) ? 2u : 0u;
 
+    buildItemVertices(entities);
+
     vkResetFences(device_, 1, &inFlightFences_[currentFrame_]);
     vkResetCommandBuffer(commandBuffers_[currentFrame_], 0);
     recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewProj, camPos, camAngularVel, highlightBlock, world.pendingUpdates(), metrics);
@@ -718,7 +799,8 @@ bool VulkanRenderer::drawFrame(
     presentInfo.pImageIndices = &imageIndex;
     VkResult presentRes = vkQueuePresentKHR(graphicsQueue_, &presentInfo);
 
-    if (presentRes == VK_ERROR_OUT_OF_DATE_KHR || presentRes == VK_SUBOPTIMAL_KHR || framebufferResized_) {
+    if (presentRes == VK_ERROR_OUT_OF_DATE_KHR || presentRes == VK_ERROR_SURFACE_LOST_KHR
+        || presentRes == VK_SUBOPTIMAL_KHR || framebufferResized_) {
         framebufferResized_ = false;
         recreateSwapchain();
         createUiBlurResources();

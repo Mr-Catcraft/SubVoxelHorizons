@@ -1,5 +1,5 @@
 #include "world/gen/simple_heightmap.hpp"
-#include "world/voxel_format.hpp"
+#include "block/voxel_format.hpp"
 
 #include <algorithm>
 #include <cmath>

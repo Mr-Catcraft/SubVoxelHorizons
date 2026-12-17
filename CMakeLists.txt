@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(VulkanGame LANGUAGES CXX)
+
+project(SubVoxelHorizons LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,111 +33,117 @@ endif()
 
 find_package(Vulkan REQUIRED)
 
-add_executable(VulkanGame
-    main.cpp
-    app/camera.hpp
-    app/game_settings.hpp
+add_executable(SubVoxelHorizons
+    src/main.cpp
 
-    core/vulkan.hpp
-    core/vulkan.cpp
-    core/vulkan_device.cpp
-    core/vulkan_swapchain.cpp
-    core/vulkan_pipeline.cpp
-    core/vulkan_resources.cpp
-    core/vulkan_render.cpp
+    src/app/camera.hpp
+    src/app/game_settings.hpp
 
-    world/voxel_format.hpp
-    world/chunk.cpp
-    world/chunk.hpp
-    world/chunk_slot_allocator.cpp
-    world/chunk_slot_allocator.hpp
-    world/mesher.cpp
-    world/mesher.hpp
-    world/raycast.cpp
-    world/raycast.hpp
-    world/world.cpp
-    world/world.hpp
-    world/thread_pool.hpp
+    src/block/voxel_format.hpp
+    src/block/item.hpp
+    src/block/item.cpp
+    src/block/inventory.hpp
+    src/block/inventory.cpp
 
-    world/gen/rng.hpp
-    world/gen/noise.hpp
-    world/gen/noise.cpp
-    world/gen/simple_heightmap.hpp
-    world/gen/simple_heightmap.cpp
-    world/gen/climate.hpp
-    world/gen/climate.cpp
-    world/gen/biome.hpp
-    world/gen/biome.cpp
-    world/gen/biome_dump.hpp
-    world/gen/biome_dump.cpp
-    world/gen/terrain_generator.cpp
-    world/gen/terrain_generator.hpp
+    src/entity/entity.hpp
+    src/entity/entity.cpp
+    src/entity/entity_manager.hpp
+    src/entity/entity_manager.cpp
 
-    ui/ui_types.hpp
-    ui/ui_layer.hpp
-    ui/ui_manager.hpp
-    ui/ui_manager.cpp
+    src/core/vulkan.hpp
+    src/core/vulkan.cpp
+    src/core/vulkan_device.cpp
+    src/core/vulkan_swapchain.cpp
+    src/core/vulkan_pipeline.cpp
+    src/core/vulkan_resources.cpp
+    src/core/vulkan_render.cpp
 
-    ui/font_renderer.hpp
-    ui/font_renderer.cpp
-    ui/ui_renderer.hpp
-    ui/ui_renderer.cpp
+    src/world/chunk.cpp
+    src/world/chunk.hpp
+    src/world/chunk_slot_allocator.cpp
+    src/world/chunk_slot_allocator.hpp
+    src/world/mesher.cpp
+    src/world/mesher.hpp
+    src/world/raycast.cpp
+    src/world/raycast.hpp
+    src/world/world.cpp
+    src/world/world.hpp
+    src/world/thread_pool.hpp
 
-    ui/widgets/widget.hpp
-    ui/widgets/panel.hpp
-    ui/widgets/label.hpp
-    ui/widgets/button.hpp
-    ui/widgets/slider.hpp
-    ui/widgets/scroll_view.hpp
-    ui/widgets/checkbox.hpp
+    src/world/gen/rng.hpp
+    src/world/gen/noise.hpp
+    src/world/gen/noise.cpp
+    src/world/gen/simple_heightmap.hpp
+    src/world/gen/simple_heightmap.cpp
+    src/world/gen/climate.hpp
+    src/world/gen/climate.cpp
+    src/world/gen/biome.hpp
+    src/world/gen/biome.cpp
+    src/world/gen/terrain_generator.cpp
+    src/world/gen/terrain_generator.hpp
 
-    ui/screens/debug_f3_hud.hpp
-    ui/screens/debug_f3_hud.cpp
-    ui/screens/pause_menu.hpp
-    ui/screens/pause_menu.cpp
-    ui/screens/settings_menu.hpp
-    ui/screens/settings_menu.cpp
-    ui/screens/world_hud.hpp
-    ui/screens/world_hud.cpp
+    src/ui/ui_types.hpp
+    src/ui/ui_layer.hpp
+    src/ui/ui_manager.hpp
+    src/ui/ui_manager.cpp
+    src/ui/font_renderer.hpp
+    src/ui/font_renderer.cpp
+    src/ui/ui_renderer.hpp
+    src/ui/ui_renderer.cpp
 
-    platform/system_info.cpp
-    platform/system_info.hpp
+    src/ui/widgets/widget.hpp
+    src/ui/widgets/panel.hpp
+    src/ui/widgets/label.hpp
+    src/ui/widgets/button.hpp
+    src/ui/widgets/slider.hpp
+    src/ui/widgets/scroll_view.hpp
+    src/ui/widgets/checkbox.hpp
+
+    src/ui/screens/debug_f3_hud.hpp
+    src/ui/screens/debug_f3_hud.cpp
+    src/ui/screens/pause_menu.hpp
+    src/ui/screens/pause_menu.cpp
+    src/ui/screens/settings_menu.hpp
+    src/ui/screens/settings_menu.cpp
+    src/ui/screens/world_hud.hpp
+    src/ui/screens/world_hud.cpp
+
+    src/platform/system_info.cpp
+    src/platform/system_info.hpp
 )
 
-target_include_directories(VulkanGame PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+target_include_directories(SubVoxelHorizons PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${fastnoiselite_SOURCE_DIR}/Cpp"
 )
-target_link_libraries(VulkanGame PRIVATE Vulkan::Vulkan glfw glm::glm)
+target_link_libraries(SubVoxelHorizons PRIVATE Vulkan::Vulkan glfw glm::glm)
 if (WIN32)
-    target_link_libraries(VulkanGame PRIVATE psapi dxgi)
+    target_link_libraries(SubVoxelHorizons PRIVATE psapi dxgi)
 endif()
 
 find_program(GLSLC glslc HINTS $ENV{VULKAN_SDK}/Bin)
 set(SHADER_FILES
-    shaders/cube.vert
-    shaders/cube.frag
-
-    shaders/highlight.vert
-    shaders/highlight.frag
-    shaders/sky.vert
-    shaders/sky.frag
-
-    shaders/hud_bg.vert
-    shaders/hud_bg.frag
-    shaders/hud_text.vert
-    shaders/hud_text.frag
-    shaders/ui_blur.vert
-    shaders/ui_blur.frag
-
-    shaders/cull.comp
-    shaders/hiz_build.comp
-    shaders/hiz_downsample.comp
-
-    shaders/post.vert
-    shaders/post.frag
-    shaders/bloom_downsample.comp
-    shaders/bloom_upsample.comp
+    assets/shaders/cube.vert
+    assets/shaders/cube.frag
+    assets/shaders/highlight.vert
+    assets/shaders/highlight.frag
+    assets/shaders/sky.vert
+    assets/shaders/sky.frag
+    assets/shaders/item.vert
+    assets/shaders/item.frag
+    assets/shaders/hud_bg.vert
+    assets/shaders/hud_bg.frag
+    assets/shaders/hud_text.vert
+    assets/shaders/hud_text.frag
+    assets/shaders/ui_blur.vert
+    assets/shaders/ui_blur.frag
+    assets/shaders/cull.comp
+    assets/shaders/hiz_build.comp
+    assets/shaders/hiz_downsample.comp
+    assets/shaders/post.vert
+    assets/shaders/post.frag
+    assets/shaders/bloom_downsample.comp
+    assets/shaders/bloom_upsample.comp
 )
 set(SHADER_OUTPUTS "")
 foreach(SHADER ${SHADER_FILES})
@@ -153,9 +160,9 @@ foreach(SHADER ${SHADER_FILES})
     list(APPEND SHADER_OUTPUTS "${SPV}")
 endforeach()
 add_custom_target(Shaders DEPENDS ${SHADER_OUTPUTS})
-add_dependencies(VulkanGame Shaders)
-add_custom_command(TARGET VulkanGame POST_BUILD
+add_dependencies(SubVoxelHorizons Shaders)
+add_custom_command(TARGET SubVoxelHorizons POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_BINARY_DIR}/shaders"
-        "$<TARGET_FILE_DIR:VulkanGame>/shaders"
+        "$<TARGET_FILE_DIR:SubVoxelHorizons>/shaders"
 )

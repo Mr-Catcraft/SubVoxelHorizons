@@ -16,6 +16,7 @@
 #include <vector>
 
 namespace ui { class UiRenderer; }
+namespace world { class EntityManager; }
 
 namespace core {
 
@@ -58,6 +59,17 @@ struct UiBlurPushConstants {
     glm::vec4 params;
 };
 
+struct ItemPushConstants {
+    glm::mat4 viewProj;
+    glm::vec4 sunDirAndAmbient;
+};
+
+struct ItemVertex {
+    float px, py, pz;
+    float nx, ny, nz;
+    float r, g, b;
+};
+
 struct MaterialTableUbo {
     glm::vec4 colors[64];
 };
@@ -77,7 +89,8 @@ public:
         const glm::vec2& camAngularVel,
         const world::World& world,
         ui::DebugMetrics& metrics,
-        const glm::vec4& highlightBlock
+        const glm::vec4& highlightBlock,
+        const world::EntityManager* entities
     );
     void waitIdle();
     void onResize(uint32_t width, uint32_t height);
@@ -176,6 +189,14 @@ private:
 
     VkPipelineLayout skyPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
+
+    VkPipelineLayout itemPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline itemPipeline_ = VK_NULL_HANDLE;
+    VkBuffer itemVertexBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory itemVertexMemory_ = VK_NULL_HANDLE;
+    void* itemVertexMapped_ = nullptr;
+    VkDeviceSize itemVertexCapacity_ = 0;
+    uint32_t itemVertexCount_ = 0;
 
     VkDescriptorSetLayout computeDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool computeDescPool_ = VK_NULL_HANDLE;
@@ -300,6 +321,7 @@ private:
     void createWorldDescriptorsAndPipeline();
     void createComputeDescriptorsAndPipeline();
     void createSkyPipeline();
+    void createItemPipeline();
     void createHiZResources();
     void createHiZBuildPipeline();
     void createHiZDownsamplePipeline();
@@ -329,6 +351,9 @@ private:
     void destroyAllWorldBuffers();
     void destroyHiZResources();
     void destroyMsaaResources();
+    void destroyItemVertexBuffer();
+    void ensureItemVertexBuffer(VkDeviceSize requiredBytes);
+    void buildItemVertices(const world::EntityManager* entities);
 
     void cleanupSwapchain();
     void recreateSwapchain();
