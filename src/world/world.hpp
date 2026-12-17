@@ -6,7 +6,7 @@
 #include "world/gen/climate.hpp"
 #include "world/gen/terrain_generator.hpp"
 #include "world/thread_pool.hpp"
-#include "world/voxel_format.hpp"
+#include "block/voxel_format.hpp"
 
 #include <array>
 #include <atomic>

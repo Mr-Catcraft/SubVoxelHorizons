@@ -61,6 +61,7 @@ GlyphBitmap glyphForCodepoint(uint32_t cp) {
         case U'X': return {{0x66, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x66, 0x00}};
         case U'Y': return {{0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x18, 0x00}};
         case U'Z': return {{0x7E, 0x06, 0x0C, 0x18, 0x30, 0x60, 0x7E, 0x00}};
+
         case U'А': return {{0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00}};
         case U'Б': return {{0x7E, 0x60, 0x60, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
         case U'В': return {{0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00}};
@@ -94,12 +95,14 @@ GlyphBitmap glyphForCodepoint(uint32_t cp) {
         case U'Э': return {{0x3C, 0x66, 0x06, 0x1E, 0x06, 0x66, 0x3C, 0x00}};
         case U'Ю': return {{0x66, 0x6E, 0x7A, 0x7E, 0x7A, 0x6E, 0x66, 0x00}};
         case U'Я': return {{0x3E, 0x66, 0x66, 0x3E, 0x1A, 0x36, 0x66, 0x00}};
+
         case U'\u25B6': return {{0x30, 0x38, 0x3C, 0x3E, 0x3C, 0x38, 0x30, 0x00}};
         case U'\u25BC': return {{0x00, 0x00, 0x7E, 0x7E, 0x3C, 0x3C, 0x18, 0x00}};
         case U'\u2713': return {{0x00, 0x06, 0x0C, 0x18, 0x3C, 0x18, 0x00, 0x00}};
         case U'\u2715': return {{0x00, 0x36, 0x1C, 0x08, 0x1C, 0x36, 0x00, 0x00}};
         case U'\u25C9': return {{0x18, 0x3C, 0x7E, 0x7E, 0x7E, 0x3C, 0x18, 0x00}};
         case U'\u25CB': return {{0x18, 0x3C, 0x66, 0x66, 0x66, 0x3C, 0x18, 0x00}};
+
         case U'0': return {{0x3C, 0x66, 0x6E, 0x7A, 0x76, 0x66, 0x3C, 0x00}};
         case U'1': return {{0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00}};
         case U'2': return {{0x3C, 0x66, 0x06, 0x1C, 0x30, 0x60, 0x7E, 0x00}};
@@ -124,22 +127,15 @@ GlyphBitmap glyphForCodepoint(uint32_t cp) {
         case U'|': return {{0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00}};
         case U'<': return {{0x0C, 0x18, 0x30, 0x60, 0x30, 0x18, 0x0C, 0x00}};
         case U'>': return {{0x30, 0x18, 0x0C, 0x06, 0x0C, 0x18, 0x30, 0x00}};
-
         case U' ':
         default: return {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}};
     }
 }
 
 void drawChar(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    uint32_t cp,
-    uint32_t fgColor
-) {
+    std::vector<uint32_t>& pixels, uint32_t imgW, uint32_t imgH,
+    int x, int y, int scale, uint32_t cp, uint32_t fgColor)
+{
     const GlyphBitmap glyph = glyphForCodepoint(cp);
     for (int row = 0; row < 8; ++row) {
         for (int col = 0; col < 8; ++col) {
@@ -160,21 +156,32 @@ void drawChar(
 }
 
 void drawString(
-    std::vector<uint32_t>& pixels,
-    uint32_t imgW,
-    uint32_t imgH,
-    int x,
-    int y,
-    int scale,
-    const std::string& text,
-    uint32_t fgColor
-) {
+    std::vector<uint32_t>& pixels, uint32_t imgW, uint32_t imgH,
+    int x, int y, int scale, const std::string& text, uint32_t fgColor)
+{
     const std::vector<uint32_t> cps = decodeUtf8(text);
     int cursorX = x;
     for (uint32_t cp : cps) {
         drawChar(pixels, imgW, imgH, cursorX, y, scale, cp, fgColor);
         cursorX += 8 * scale;
     }
+}
+
+void drawStringOutlined(
+    std::vector<uint32_t>& pixels, uint32_t imgW, uint32_t imgH,
+    int x, int y, int scale, const std::string& text,
+    uint32_t fgColor, uint32_t outlineColor)
+{
+    const int off = std::max(1, scale / 2);
+    drawString(pixels, imgW, imgH, x - off, y - off, scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x + off, y - off, scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x - off, y + off, scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x + off, y + off, scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x - off, y,      scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x + off, y,      scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x,      y - off, scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x,      y + off, scale, text, outlineColor);
+    drawString(pixels, imgW, imgH, x,      y,       scale, text, fgColor);
 }
 
 int measureStringWidth(const std::string& text, int scale) {

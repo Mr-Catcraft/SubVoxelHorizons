@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world/voxel_format.hpp"
+#include "block/voxel_format.hpp"
 
 #include <array>
 #include <cstddef>

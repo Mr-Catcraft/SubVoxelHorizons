@@ -1,7 +1,7 @@
 #pragma once
 
 #include "world/chunk.hpp"
-#include "world/voxel_format.hpp"
+#include "block/voxel_format.hpp"
 
 #include <glm/glm.hpp>
 #include <cstdint>

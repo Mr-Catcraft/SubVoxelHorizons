@@ -1,5 +1,7 @@
 #include "ui/screens/world_hud.hpp"
 #include "ui/font_renderer.hpp"
+#include "block/inventory.hpp"
+#include "block/item.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,24 +12,6 @@
 namespace ui {
 
 namespace {
-
-struct SlotDef {
-    const char* label;
-    world::BlockType block;
-    widgets::Color color;
-};
-
-const SlotDef kSlots[] = {
-    {"ТРАВА",       world::BlockType::Grass,     {0.32f, 0.62f, 0.24f, 1.0f}},
-    {"ЗЕМЛЯ",       world::BlockType::Dirt,      {0.55f, 0.40f, 0.24f, 1.0f}},
-    {"КАМЕНЬ",      world::BlockType::Stone,     {0.55f, 0.55f, 0.58f, 1.0f}},
-    {"СВЕТОКАМЕНЬ", world::BlockType::Glowstone, {0.95f, 0.85f, 0.35f, 1.0f}},
-    {"ПЕСОК",       world::BlockType::Sand,      {0.85f, 0.78f, 0.55f, 1.0f}},
-    {"ВОДА",        world::BlockType::Water,     {0.30f, 0.55f, 0.80f, 1.0f}},
-    {"СНЕГ",        world::BlockType::Snow,      {0.92f, 0.94f, 0.97f, 1.0f}},
-};
-
-constexpr int kSlotCount = static_cast<int>(sizeof(kSlots) / sizeof(kSlots[0]));
 
 uint32_t packColor(VkFormat format, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     switch (format) {
@@ -49,32 +33,13 @@ uint32_t packColor(VkFormat format, uint8_t r, uint8_t g, uint8_t b, uint8_t a) 
 
 }
 
-int WorldHud::slotCount() { return kSlotCount; }
-
-std::string WorldHud::slotLabel(int index) {
-    if (index < 0 || index >= kSlotCount) return "";
-    return kSlots[index].label;
-}
-
-widgets::Color WorldHud::slotColor(int index) {
-    if (index < 0 || index >= kSlotCount) return {1.0f, 1.0f, 1.0f, 1.0f};
-    return kSlots[index].color;
-}
-
-world::BlockType WorldHud::slotBlock(int index) {
-    if (index < 0 || index >= kSlotCount) return world::BlockType::Air;
-    return kSlots[index].block;
-}
-
 WorldHud::WorldHud(UiRenderer& uiRenderer)
     : device_(uiRenderer.device()), uiRenderer_(uiRenderer) {
     textDescSet_ = uiRenderer_.allocateTextDescriptorSet();
 }
 
 WorldHud::~WorldHud() {
-    if (device_ != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(device_);
-    }
+    if (device_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device_);
     destroyTextImage();
     destroyStagingBuffer();
 }
@@ -82,28 +47,16 @@ WorldHud::~WorldHud() {
 void WorldHud::setVisible(bool visible) {
     if (visible_ != visible) {
         visible_ = visible;
-        if (visible) {
-            dirty_ = true;
-        }
+        if (visible) dirty_ = true;
     }
 }
 
 void WorldHud::update(float dt) {
     globalTime_ += dt;
-}
-
-void WorldHud::setActiveSlot(int slot) {
-    if (kSlotCount <= 0) return;
-    slot = ((slot % kSlotCount) + kSlotCount) % kSlotCount;
-    if (activeSlot_ != slot) {
-        activeSlot_ = slot;
+    if (inventory_ && inventory_->revision() != lastInventoryRevision_) {
+        lastInventoryRevision_ = inventory_->revision();
         dirty_ = true;
     }
-}
-
-world::BlockType WorldHud::currentBlock() const {
-    if (activeSlot_ < 0 || activeSlot_ >= kSlotCount) return world::BlockType::Stone;
-    return kSlots[activeSlot_].block;
 }
 
 void WorldHud::onSwapchainRecreated(VkFormat format, VkExtent2D extent) {
@@ -117,17 +70,13 @@ uint32_t WorldHud::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags pro
     VkPhysicalDeviceMemoryProperties memProps{};
     vkGetPhysicalDeviceMemoryProperties(uiRenderer_.physicalDevice(), &memProps);
     for (uint32_t i = 0; i < memProps.memoryTypeCount; ++i) {
-        if ((typeFilter & (1u << i)) && (memProps.memoryTypes[i].propertyFlags & properties) == properties) {
-            return i;
-        }
+        if ((typeFilter & (1u << i)) && (memProps.memoryTypes[i].propertyFlags & properties) == properties) return i;
     }
     throw std::runtime_error("No suitable memory type for WorldHud");
 }
 
 void WorldHud::ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex) {
-    if (stagingBuffer_[frameIndex] != VK_NULL_HANDLE && stagingSize_[frameIndex] >= requiredSize) {
-        return;
-    }
+    if (stagingBuffer_[frameIndex] != VK_NULL_HANDLE && stagingSize_[frameIndex] >= requiredSize) return;
 
     if (stagingMapped_[frameIndex] != nullptr && stagingMemory_[frameIndex] != VK_NULL_HANDLE) {
         vkUnmapMemory(device_, stagingMemory_[frameIndex]);
@@ -147,7 +96,6 @@ void WorldHud::ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameInde
     bufInfo.size = requiredSize;
     bufInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
     if (vkCreateBuffer(device_, &bufInfo, nullptr, &stagingBuffer_[frameIndex]) != VK_SUCCESS) {
         throw std::runtime_error("Failed to create WorldHud staging buffer");
     }
@@ -158,12 +106,13 @@ void WorldHud::ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameInde
     VkMemoryAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocInfo.allocationSize = memReq.size;
-    allocInfo.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    allocInfo.memoryTypeIndex = findMemoryType(
+        memReq.memoryTypeBits,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
     if (vkAllocateMemory(device_, &allocInfo, nullptr, &stagingMemory_[frameIndex]) != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate WorldHud staging memory");
     }
-
     vkBindBufferMemory(device_, stagingBuffer_[frameIndex], stagingMemory_[frameIndex], 0);
     if (vkMapMemory(device_, stagingMemory_[frameIndex], 0, memReq.size, 0, &stagingMapped_[frameIndex]) != VK_SUCCESS) {
         throw std::runtime_error("Failed to map WorldHud staging memory");
@@ -190,12 +139,8 @@ void WorldHud::destroyStagingBuffer() {
 }
 
 void WorldHud::ensureTextImage(uint32_t w, uint32_t h) {
-    if (textImage_ != VK_NULL_HANDLE && textWidth_ == w && textHeight_ == h) {
-        return;
-    }
-    if (textImage_ != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(device_);
-    }
+    if (textImage_ != VK_NULL_HANDLE && textWidth_ == w && textHeight_ == h) return;
+    if (textImage_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device_);
     destroyTextImage();
 
     VkImageCreateInfo imgInfo{};
@@ -212,7 +157,6 @@ void WorldHud::ensureTextImage(uint32_t w, uint32_t h) {
     imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imgInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
     if (vkCreateImage(device_, &imgInfo, nullptr, &textImage_) != VK_SUCCESS) {
         throw std::runtime_error("Failed to create WorldHud text image");
     }
@@ -224,11 +168,9 @@ void WorldHud::ensureTextImage(uint32_t w, uint32_t h) {
     allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocInfo.allocationSize = memReq.size;
     allocInfo.memoryTypeIndex = findMemoryType(memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-
     if (vkAllocateMemory(device_, &allocInfo, nullptr, &textMemory_) != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate WorldHud text memory");
     }
-
     vkBindImageMemory(device_, textImage_, textMemory_, 0);
 
     VkImageViewCreateInfo viewInfo{};
@@ -241,7 +183,6 @@ void WorldHud::ensureTextImage(uint32_t w, uint32_t h) {
     viewInfo.subresourceRange.levelCount = 1;
     viewInfo.subresourceRange.baseArrayLayer = 0;
     viewInfo.subresourceRange.layerCount = 1;
-
     if (vkCreateImageView(device_, &viewInfo, nullptr, &textView_) != VK_SUCCESS) {
         throw std::runtime_error("Failed to create WorldHud text ImageView");
     }
@@ -254,25 +195,14 @@ void WorldHud::ensureTextImage(uint32_t w, uint32_t h) {
 }
 
 void WorldHud::destroyTextImage() {
-    if (textView_ != VK_NULL_HANDLE) {
-        vkDestroyImageView(device_, textView_, nullptr);
-        textView_ = VK_NULL_HANDLE;
-    }
-    if (textImage_ != VK_NULL_HANDLE) {
-        vkDestroyImage(device_, textImage_, nullptr);
-        textImage_ = VK_NULL_HANDLE;
-    }
-    if (textMemory_ != VK_NULL_HANDLE) {
-        vkFreeMemory(device_, textMemory_, nullptr);
-        textMemory_ = VK_NULL_HANDLE;
-    }
-    textWidth_ = 0;
-    textHeight_ = 0;
-    textLayoutReady_ = false;
+    if (textView_ != VK_NULL_HANDLE) { vkDestroyImageView(device_, textView_, nullptr); textView_ = VK_NULL_HANDLE; }
+    if (textImage_ != VK_NULL_HANDLE) { vkDestroyImage(device_, textImage_, nullptr); textImage_ = VK_NULL_HANDLE; }
+    if (textMemory_ != VK_NULL_HANDLE) { vkFreeMemory(device_, textMemory_, nullptr); textMemory_ = VK_NULL_HANDLE; }
+    textWidth_ = 0; textHeight_ = 0; textLayoutReady_ = false;
 }
 
 void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t frameIndex) {
-    if (!visible_) return;
+    if (!visible_ || !inventory_) return;
     if (extent_.width == 0 || extent_.height == 0) return;
     if (!dirty_) return;
 
@@ -280,12 +210,12 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     const float fh = static_cast<float>(extent_.height);
     const int textScale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
 
-    const int count = kSlotCount;
+    const int count = static_cast<int>(world::Inventory::HotbarSize);
     const float slotSize = std::clamp(48.0f * uiScale_, 32.0f, 72.0f);
-    const float slotGap = std::clamp(4.0f * uiScale_, 2.0f, 8.0f);
-    const float totalWidth = count * slotSize + (count - 1) * slotGap;
-    const float hotbarX = (fw - totalWidth) * 0.5f;
-    const float hotbarY = fh - 24.0f * uiScale_ - slotSize;
+    const float slotGap  = std::clamp(4.0f * uiScale_, 2.0f, 8.0f);
+    const float totalW   = count * slotSize + (count - 1) * slotGap;
+    const float hotbarX  = (fw - totalW) * 0.5f;
+    const float hotbarY  = fh - 24.0f * uiScale_ - slotSize;
 
     const int nameCharH = 8 * textScale;
     const float nameGap = 6.0f * uiScale_;
@@ -294,7 +224,7 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     const float pad = 4.0f * uiScale_;
     const float texX = hotbarX - pad;
     const float texY = nameTextY - pad;
-    const float texW = totalWidth + 2.0f * pad;
+    const float texW = totalW + 2.0f * pad;
     const float texH = (hotbarY + slotSize) - nameTextY + 2.0f * pad;
 
     const uint32_t uw = static_cast<uint32_t>(std::ceil(texW));
@@ -304,25 +234,34 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     ensureTextImage(uw, uh);
 
     const VkDeviceSize regionPixels = static_cast<VkDeviceSize>(uw) * static_cast<VkDeviceSize>(uh);
-    const VkDeviceSize regionBytes = regionPixels * sizeof(uint32_t);
+    const VkDeviceSize regionBytes  = regionPixels * sizeof(uint32_t);
     ensureStagingBuffer(regionBytes, frameIndex);
 
     const uint32_t transparentCol = packColor(swapchainFormat_, 0, 0, 0, 0);
+    const uint32_t fgCol = packColor(swapchainFormat_, 245, 248, 252, 255);
+    const uint32_t blackCol = packColor(swapchainFormat_, 0, 0, 0, 255);
     std::vector<uint32_t> pixels(static_cast<size_t>(regionPixels), transparentCol);
 
-    const uint32_t fgCol = packColor(swapchainFormat_, 245, 248, 252, 255);
+    const int selectedSlot = inventory_->selectedHotbarSlot();
+    const auto& selectedStack = inventory_->slot(static_cast<size_t>(selectedSlot));
+    const std::string name = selectedStack.empty() ? std::string() : std::string(world::itemDef(selectedStack.id).name);
 
-    const std::string name = slotLabel(activeSlot_);
-    const int nameW = font::measureStringWidth(name, textScale);
-    const int nameX = static_cast<int>(std::round((texW - static_cast<float>(nameW)) * 0.5f));
-    const int nameY = static_cast<int>(std::round(pad));
-    font::drawString(pixels, uw, uh, nameX, nameY, textScale, name, fgCol);
+    if (!name.empty()) {
+        const int nameW = font::measureStringWidth(name, textScale);
+        const int nameX = static_cast<int>(std::round((texW - static_cast<float>(nameW)) * 0.5f));
+        const int nameY = static_cast<int>(std::round(pad));
+        font::drawString(pixels, uw, uh, nameX, nameY, textScale, name, fgCol);
+    }
 
     for (int i = 0; i < count; ++i) {
-        const std::string numStr = std::to_string(i + 1);
-        const int numX = static_cast<int>(std::round(pad + i * (slotSize + slotGap) + 3.0f * uiScale_));
-        const int numY = static_cast<int>(std::round(pad + nameCharH + nameGap + 3.0f * uiScale_));
-        font::drawString(pixels, uw, uh, numX, numY, textScale, numStr, fgCol);
+        const auto& s = inventory_->slot(static_cast<size_t>(i));
+        if (!s.empty() && s.count > 1) {
+            const std::string cntStr = std::to_string(s.count);
+            const int cntW = font::measureStringWidth(cntStr, textScale);
+            const int cntX = static_cast<int>(std::round(pad + i * (slotSize + slotGap) + slotSize - static_cast<float>(cntW) - 3.0f * uiScale_));
+            const int cntY = static_cast<int>(std::round(pad + nameCharH + nameGap + slotSize - static_cast<float>(nameCharH) - 3.0f * uiScale_));
+            font::drawStringOutlined(pixels, uw, uh, cntX, cntY, textScale, cntStr, fgCol, blackCol);
+        }
     }
 
     std::memcpy(stagingMapped_[frameIndex], pixels.data(), static_cast<size_t>(regionBytes));
@@ -342,7 +281,9 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     toDst.srcAccessMask = textLayoutReady_ ? VK_ACCESS_SHADER_READ_BIT : 0;
     toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
+    vkCmdPipelineBarrier(cmd,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
 
     VkBufferImageCopy copyRegion{};
     copyRegion.bufferOffset = 0;
@@ -355,7 +296,8 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     copyRegion.imageOffset = {0, 0, 0};
     copyRegion.imageExtent = {uw, uh, 1};
 
-    vkCmdCopyBufferToImage(cmd, stagingBuffer_[frameIndex], textImage_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
+    vkCmdCopyBufferToImage(cmd, stagingBuffer_[frameIndex], textImage_,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
 
     VkImageMemoryBarrier toShader{};
     toShader.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -372,7 +314,9 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     toShader.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     toShader.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShader);
+    vkCmdPipelineBarrier(cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShader);
 
     textLayoutReady_ = true;
     cachedTexX_ = texX;
@@ -385,6 +329,7 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
 void WorldHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
     if (!visible_) return;
     if (extent_.width == 0 || extent_.height == 0) return;
+    if (!inventory_) return;
 
     const float fw = static_cast<float>(extent_.width);
     const float fh = static_cast<float>(extent_.height);
@@ -395,39 +340,37 @@ void WorldHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
         const float gap = std::max(2.0f, std::round(4.0f * uiScale_));
         const float length = std::max(6.0f, std::round(8.0f * uiScale_));
         const float thick = std::max(1.0f, std::round(2.0f * uiScale_));
-        const float outline = 1.0f;
 
         auto drawCross = [&](const widgets::Color& col, float expand) {
             const float xLR = cx - thick * 0.5f - expand;
             const float yLR = cy - thick * 0.5f - expand;
-            uiRenderer_.drawRect(cmd, extent_,
-                {xLR, cy - gap - length - expand, thick + 2.0f * expand, length + 2.0f * expand}, col);
-            uiRenderer_.drawRect(cmd, extent_,
-                {xLR, cy + gap - expand, thick + 2.0f * expand, length + 2.0f * expand}, col);
-            uiRenderer_.drawRect(cmd, extent_,
-                {cx - gap - length - expand, yLR, length + 2.0f * expand, thick + 2.0f * expand}, col);
-            uiRenderer_.drawRect(cmd, extent_,
-                {cx + gap - expand, yLR, length + 2.0f * expand, thick + 2.0f * expand}, col);
+            uiRenderer_.drawRect(cmd, extent_, {xLR, cy - gap - length - expand, thick + 2.0f * expand, length + 2.0f * expand}, col);
+            uiRenderer_.drawRect(cmd, extent_, {xLR, cy + gap - expand, thick + 2.0f * expand, length + 2.0f * expand}, col);
+            uiRenderer_.drawRect(cmd, extent_, {cx - gap - length - expand, yLR, length + 2.0f * expand, thick + 2.0f * expand}, col);
+            uiRenderer_.drawRect(cmd, extent_, {cx + gap - expand, yLR, length + 2.0f * expand, thick + 2.0f * expand}, col);
         };
 
-        drawCross({0.0f, 0.0f, 0.0f, 0.72f}, outline);
+        drawCross({0.0f, 0.0f, 0.0f, 0.72f}, 1.0f);
         drawCross({1.0f, 1.0f, 1.0f, 0.95f}, 0.0f);
     }
 
-    const int count = kSlotCount;
+    const int count = static_cast<int>(world::Inventory::HotbarSize);
     const float slotSize = std::clamp(48.0f * uiScale_, 32.0f, 72.0f);
-    const float slotGap = std::clamp(4.0f * uiScale_, 2.0f, 8.0f);
-    const float totalWidth = count * slotSize + (count - 1) * slotGap;
-    const float hotbarX = (fw - totalWidth) * 0.5f;
-    const float hotbarY = fh - 24.0f * uiScale_ - slotSize;
+    const float slotGap  = std::clamp(4.0f * uiScale_, 2.0f, 8.0f);
+    const float totalW   = count * slotSize + (count - 1) * slotGap;
+    const float hotbarX  = (fw - totalW) * 0.5f;
+    const float hotbarY  = fh - 24.0f * uiScale_ - slotSize;
 
     const int textScale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
     const int nameCharH = 8 * textScale;
     const float nameGap = 6.0f * uiScale_;
     const float nameTextY = hotbarY - nameCharH - nameGap;
 
-    {
-        const std::string name = slotLabel(activeSlot_);
+    const int selectedSlot = inventory_->selectedHotbarSlot();
+    const auto& selectedStack = inventory_->slot(static_cast<size_t>(selectedSlot));
+
+    if (!selectedStack.empty()) {
+        const std::string name = world::itemDef(selectedStack.id).name;
         const int nameW = font::measureStringWidth(name, textScale);
         const float pillPad = 4.0f * uiScale_;
         const float pillX = (fw - static_cast<float>(nameW)) * 0.5f - pillPad;
@@ -440,19 +383,22 @@ void WorldHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
     for (int i = 0; i < count; ++i) {
         const float sx = hotbarX + i * (slotSize + slotGap);
         const float sy = hotbarY;
-        const bool isActive = (i == activeSlot_);
+        const bool active = (i == selectedSlot);
 
-        const float bgAlpha = isActive ? 0.88f : 0.62f;
-        uiRenderer_.drawRect(cmd, extent_, {sx, sy, slotSize, slotSize}, {0.05f, 0.06f, 0.09f, bgAlpha});
+        uiRenderer_.drawRect(cmd, extent_, {sx, sy, slotSize, slotSize}, {0.05f, 0.06f, 0.09f, active ? 0.88f : 0.62f});
 
-        const float inset = (isActive ? 3.0f : 4.0f) * uiScale_;
-        uiRenderer_.drawRect(cmd, extent_,
-            {sx + inset, sy + inset, slotSize - 2.0f * inset, slotSize - 2.0f * inset},
-            slotColor(i));
+        const auto& s = inventory_->slot(static_cast<size_t>(i));
+        if (!s.empty()) {
+            const auto& def = world::itemDef(s.id);
+            const float inset = (active ? 3.0f : 4.0f) * uiScale_;
+            uiRenderer_.drawRect(cmd, extent_,
+                {sx + inset, sy + inset, slotSize - 2.0f * inset, slotSize - 2.0f * inset},
+                {def.r / 255.0f, def.g / 255.0f, def.b / 255.0f, 1.0f});
+        }
     }
 
     {
-        const float sx = hotbarX + activeSlot_ * (slotSize + slotGap);
+        const float sx = hotbarX + selectedSlot * (slotSize + slotGap);
         const float sy = hotbarY;
         const float bw = 2.0f * uiScale_;
         const float pulse = 0.85f + 0.15f * std::sin(globalTime_ * 6.0f);

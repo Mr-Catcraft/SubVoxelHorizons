@@ -2,12 +2,12 @@
 
 #include "ui/ui_layer.hpp"
 #include "ui/ui_renderer.hpp"
-#include "world/voxel_format.hpp"
 
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
-#include <string>
+
+namespace world { class Inventory; }
 
 namespace ui {
 
@@ -24,14 +24,7 @@ public:
     void setVisible(bool visible) override;
     void update(float dt) override;
 
-    void setActiveSlot(int slot);
-    int activeSlot() const { return activeSlot_; }
-    world::BlockType currentBlock() const;
-
-    static int slotCount();
-    static std::string slotLabel(int index);
-    static widgets::Color slotColor(int index);
-    static world::BlockType slotBlock(int index);
+    void setInventory(const world::Inventory* inventory) { inventory_ = inventory; }
 
     void onSwapchainRecreated(VkFormat format, VkExtent2D extent) override;
     void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) override;
@@ -40,15 +33,14 @@ public:
 private:
     bool visible_ = true;
     bool dirty_ = true;
-    int activeSlot_ = 0;
     float globalTime_ = 0.0f;
+    float uiScale_ = 1.0f;
 
     VkDevice device_ = VK_NULL_HANDLE;
     UiRenderer& uiRenderer_;
 
     VkFormat swapchainFormat_ = VK_FORMAT_B8G8R8A8_SRGB;
     VkExtent2D extent_{};
-    float uiScale_ = 1.0f;
 
     VkDescriptorSet textDescSet_ = VK_NULL_HANDLE;
     VkImage textImage_ = VK_NULL_HANDLE;
@@ -67,6 +59,9 @@ private:
     float cachedTexY_ = 0.0f;
     float cachedTexW_ = 0.0f;
     float cachedTexH_ = 0.0f;
+
+    const world::Inventory* inventory_ = nullptr;
+    uint64_t lastInventoryRevision_ = ~uint64_t(0);
 
     void ensureStagingBuffer(VkDeviceSize requiredSize, uint32_t frameIndex);
     void destroyStagingBuffer();

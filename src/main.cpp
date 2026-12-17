@@ -7,10 +7,11 @@
 #include "ui/screens/settings_menu.hpp"
 #include "ui/screens/world_hud.hpp"
 #include "ui/ui_types.hpp"
+#include "entity/entity_manager.hpp"
+#include "block/item.hpp"
 #include "world/raycast.hpp"
-#include "world/voxel_format.hpp"
+#include "block/voxel_format.hpp"
 #include "world/world.hpp"
-#include "world/gen/biome_dump.hpp"
 #include "world/gen/biome.hpp"
 
 #include <GLFW/glfw3.h>
@@ -33,7 +34,8 @@ constexpr uint32_t INITIAL_HEIGHT = 720;
 struct AppContext {
     GLFWwindow* window = nullptr;
     core::VulkanRenderer* renderer = nullptr;
-    app::Camera* camera = nullptr;
+    world::PlayerEntity* player = nullptr;
+    world::EntityManager* entities = nullptr;
     app::GameSettings* settings = nullptr;
     bool* debugVisible = nullptr;
     bool cursorCaptured = true;
@@ -48,9 +50,7 @@ struct AppContext {
 
 bool isBindingPressed(GLFWwindow* window, const app::KeyBinding& b) {
     if (!window) return false;
-    if (b.device == 1) {
-        return b.code >= 0 && glfwGetMouseButton(window, b.code) == GLFW_PRESS;
-    }
+    if (b.device == 1) return b.code >= 0 && glfwGetMouseButton(window, b.code) == GLFW_PRESS;
     return b.code != GLFW_KEY_UNKNOWN && glfwGetKey(window, b.code) == GLFW_PRESS;
 }
 
@@ -68,9 +68,7 @@ void setPauseState(AppContext* ctx, bool paused) {
     glfwSetInputMode(ctx->window, GLFW_CURSOR, paused ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
     if (ctx->renderer) {
         ctx->renderer->uiManager().setPauseMenuVisible(paused);
-        if (!paused) {
-            ctx->renderer->uiManager().setSettingsMenuVisible(false);
-        }
+        if (!paused) ctx->renderer->uiManager().setSettingsMenuVisible(false);
         syncWorldHudVisibility(ctx);
     }
 }
@@ -106,12 +104,14 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
         return;
     }
 
-    if (action == GLFW_PRESS && ctx->cursorCaptured && ctx->renderer) {
-        if (key >= GLFW_KEY_1 && key <= GLFW_KEY_7) {
-            if (auto* worldHud = ctx->renderer->uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-                worldHud->setActiveSlot(key - GLFW_KEY_1);
-                return;
-            }
+    if (action == GLFW_PRESS && ctx->cursorCaptured && ctx->player) {
+        if (key >= GLFW_KEY_1 && key <= GLFW_KEY_9) {
+            ctx->player->inventory.setSelectedHotbarSlot(key - GLFW_KEY_1);
+            return;
+        }
+        if (key == GLFW_KEY_0) {
+            ctx->player->inventory.setSelectedHotbarSlot(9);
+            return;
         }
     }
 
@@ -119,18 +119,13 @@ void keyCallback(GLFWwindow* window, int key, int, int action, int mods) {
         const auto& f3Bind = ctx->settings->bindings[static_cast<size_t>(app::ActionId::ToggleDebugF3)];
         if (f3Bind.device == 0 && key == f3Bind.code && ctx->debugVisible) {
             *ctx->debugVisible = !(*ctx->debugVisible);
-            if (ctx->renderer) {
-                ctx->renderer->uiManager().setDebugVisible(*ctx->debugVisible);
-            }
+            if (ctx->renderer) ctx->renderer->uiManager().setDebugVisible(*ctx->debugVisible);
         }
     }
 
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
         const bool settingsOpen = ctx->renderer && ctx->renderer->uiManager().isSettingsMenuVisible();
-        if (settingsOpen) {
-            returnToPauseFromSettings(ctx);
-            return;
-        }
+        if (settingsOpen) { returnToPauseFromSettings(ctx); return; }
         const bool isPaused = ctx->renderer && ctx->renderer->uiManager().isPauseMenuVisible();
         setPauseState(ctx, !isPaused);
     }
@@ -140,17 +135,13 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
     if (!ctx) return;
 
-    double mx = 0.0;
-    double my = 0.0;
+    double mx = 0.0, my = 0.0;
     glfwGetCursorPos(window, &mx, &my);
 
     if (!ctx->cursorCaptured) {
         if (ctx->renderer) {
-            if (action == GLFW_PRESS) {
-                ctx->renderer->uiManager().onMouseDown(static_cast<float>(mx), static_cast<float>(my), button);
-            } else if (action == GLFW_RELEASE) {
-                ctx->renderer->uiManager().onMouseUp(static_cast<float>(mx), static_cast<float>(my), button);
-            }
+            if (action == GLFW_PRESS) ctx->renderer->uiManager().onMouseDown(static_cast<float>(mx), static_cast<float>(my), button);
+            else if (action == GLFW_RELEASE) ctx->renderer->uiManager().onMouseUp(static_cast<float>(mx), static_cast<float>(my), button);
         }
         return;
     }
@@ -168,13 +159,10 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     if (!ctx) return;
 
     if (!ctx->cursorCaptured) {
-        if (ctx->renderer) {
-            ctx->renderer->uiManager().onMouseMove(static_cast<float>(xpos), static_cast<float>(ypos));
-        }
+        if (ctx->renderer) ctx->renderer->uiManager().onMouseMove(static_cast<float>(xpos), static_cast<float>(ypos));
         return;
     }
-
-    if (!ctx->camera) return;
+    if (!ctx->player) return;
 
     if (!ctx->hasLastCursor) {
         ctx->lastX = xpos; ctx->lastY = ypos; ctx->hasLastCursor = true;
@@ -184,34 +172,31 @@ void cursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     const double dy = ctx->lastY - ypos;
     ctx->lastX = xpos;
     ctx->lastY = ypos;
-    const float sens = ctx->settings ? ctx->settings->mouseSensitivity : ctx->camera->sensitivity;
-    ctx->camera->targetYaw += static_cast<float>(dx) * sens;
-    ctx->camera->targetPitch = std::clamp(ctx->camera->targetPitch + static_cast<float>(dy) * sens, -89.0f, 89.0f);
+    const float sens = ctx->settings ? ctx->settings->mouseSensitivity : ctx->player->camera.sensitivity;
+    ctx->player->camera.targetYaw += static_cast<float>(dx) * sens;
+    ctx->player->camera.targetPitch = std::clamp(ctx->player->camera.targetPitch + static_cast<float>(dy) * sens, -89.0f, 89.0f);
 }
 
 void scrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
     auto* ctx = static_cast<AppContext*>(glfwGetWindowUserPointer(window));
     if (!ctx || !ctx->renderer) return;
 
-    if (ctx->cursorCaptured) {
+    if (ctx->cursorCaptured && ctx->player) {
         const int delta = (yoffset > 0.0) ? -1 : ((yoffset < 0.0) ? 1 : 0);
         if (delta != 0) {
-            if (auto* worldHud = ctx->renderer->uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-                worldHud->setActiveSlot(worldHud->activeSlot() + delta);
-            }
+            int slot = ctx->player->inventory.selectedHotbarSlot() + delta;
+            const int n = static_cast<int>(world::Inventory::HotbarSize);
+            slot = ((slot % n) + n) % n;
+            ctx->player->inventory.setSelectedHotbarSlot(slot);
         }
         return;
     }
 
-    double mx = 0.0;
-    double my = 0.0;
+    double mx = 0.0, my = 0.0;
     glfwGetCursorPos(window, &mx, &my);
     ctx->renderer->uiManager().onScroll(
-        static_cast<float>(mx),
-        static_cast<float>(my),
-        static_cast<float>(xoffset),
-        static_cast<float>(yoffset)
-    );
+        static_cast<float>(mx), static_cast<float>(my),
+        static_cast<float>(xoffset), static_cast<float>(yoffset));
 }
 
 }
@@ -220,56 +205,54 @@ int main() {
     try {
         if (!glfwInit()) throw std::runtime_error("Failed to initialize GLFW");
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        GLFWwindow* window = glfwCreateWindow(INITIAL_WIDTH, INITIAL_HEIGHT, "Voxel Game", nullptr, nullptr);
-        if (!window) {
-            glfwTerminate();
-            throw std::runtime_error("Failed to create GLFW window");
-        }
+        GLFWwindow* window = glfwCreateWindow(INITIAL_WIDTH, INITIAL_HEIGHT, "SubVoxel Horizons", nullptr, nullptr);
+        if (!window) { glfwTerminate(); throw std::runtime_error("Failed to create GLFW window"); }
 
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
         app::GameSettings settings{};
 
         world::World world(6);
-        std::cout << "[WorldGen] Dumping biome map (512x512) to biome_map.ppm..." << std::endl;
-        world::gen::dumpBiomeMapPPM(world, -256, -256, 512, 512, "biome_map.ppm");
-        std::cout << "[WorldGen] Done. Open biome_map.ppm in any image viewer." << std::endl;
+        world::EntityManager entities;
+        world::PlayerEntity& player = entities.createPlayer();
+        player.position = glm::vec3(0.0f, 80.0f, 0.0f);
+        player.camera.pos = player.position;
+        player.camera.sensitivity = settings.mouseSensitivity;
+
+        player.inventory.addItem(world::ItemId::Grass,     64);
+        player.inventory.addItem(world::ItemId::Dirt,      64);
+        player.inventory.addItem(world::ItemId::Stone,     64);
+        player.inventory.addItem(world::ItemId::Glowstone, 16);
+        player.inventory.addItem(world::ItemId::Sand,      64);
+        player.inventory.addItem(world::ItemId::Snow,      64);
+
         core::VulkanRenderer renderer(window, INITIAL_WIDTH, INITIAL_HEIGHT, platform::getShaderDirectory(), settings);
         renderer.uploadWorldQuads(world);
+
+        if (auto* worldHud = renderer.uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
+            worldHud->setInventory(&player.inventory);
+        }
 
         ui::ProcessMonitor procMon;
         const std::string cpuName = platform::queryCpuName();
         const std::string gpuName = renderer.gpuName();
 
-        app::Camera camera;
-        camera.sensitivity = settings.mouseSensitivity;
         bool debugVisible = false;
-        AppContext ctx{window, &renderer, &camera, &settings, &debugVisible, true, false, 0.0, 0.0, false, false};
+        AppContext ctx{window, &renderer, &player, &entities, &settings, &debugVisible, true, false, 0.0, 0.0, false, false};
 
         if (auto* pauseMenu = renderer.uiManager().getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu)) {
-            pauseMenu->setOnResume([&ctx]() {
-                setPauseState(&ctx, false);
-            });
-            pauseMenu->setOnSettings([&ctx]() {
-                openSettingsFromPause(&ctx);
-            });
-            pauseMenu->setOnExit([window]() {
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
-            });
+            pauseMenu->setOnResume([&ctx]() { setPauseState(&ctx, false); });
+            pauseMenu->setOnSettings([&ctx]() { openSettingsFromPause(&ctx); });
+            pauseMenu->setOnExit([window]() { glfwSetWindowShouldClose(window, GLFW_TRUE); });
         }
-
         if (auto* settingsMenu = renderer.uiManager().getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu)) {
-            settingsMenu->setOnBack([&ctx]() {
-                returnToPauseFromSettings(&ctx);
+            settingsMenu->setOnBack([&ctx]() { returnToPauseFromSettings(&ctx); });
+            settingsMenu->setOnApplyGraphics([&ctx, &player](bool msaaChanged) {
+                player.camera.sensitivity = ctx.settings->mouseSensitivity;
+                if (msaaChanged && ctx.renderer) ctx.renderer->applyMsaaSetting(ctx.settings->msaaSamples);
             });
-            settingsMenu->setOnApplyGraphics([&ctx, &camera](bool msaaChanged) {
-                camera.sensitivity = ctx.settings->mouseSensitivity;
-                if (msaaChanged && ctx.renderer) {
-                    ctx.renderer->applyMsaaSetting(ctx.settings->msaaSamples);
-                }
-            });
-            settingsMenu->setOnApplyControls([&ctx, &camera]() {
-                camera.sensitivity = ctx.settings->mouseSensitivity;
+            settingsMenu->setOnApplyControls([&ctx, &player]() {
+                player.camera.sensitivity = ctx.settings->mouseSensitivity;
             });
         }
 
@@ -286,8 +269,8 @@ int main() {
         double currentFps = 0.0;
         double currentFrameMs = 0.0;
 
-        float prevYaw   = camera.yaw;
-        float prevPitch = camera.pitch;
+        float prevYaw   = player.camera.yaw;
+        float prevPitch = player.camera.pitch;
         glm::vec2 smoothedAngVel{0.0f, 0.0f};
 
         while (!glfwWindowShouldClose(window)) {
@@ -311,6 +294,8 @@ int main() {
                 fpsFrames = 0;
             }
 
+            app::Camera& camera = player.camera;
+
             if (ctx.cursorCaptured) {
                 camera.sensitivity = settings.mouseSensitivity;
                 const float lookAlpha = 1.0f - std::exp(-camera.lookSmoothing * dt);
@@ -331,62 +316,73 @@ int main() {
                 if (isBindingPressed(window, bwd)) moveDir -= flatForward;
                 if (isBindingPressed(window, rgt)) moveDir += flatRight;
                 if (isBindingPressed(window, lft)) moveDir -= flatRight;
-                if (glm::length(moveDir) > 0.0001f) {
-                    moveDir = glm::normalize(moveDir);
-                }
+                if (glm::length(moveDir) > 0.0001f) moveDir = glm::normalize(moveDir);
                 const float moveSpeed = camera.maxSpeed * (isBindingPressed(window, spr) ? 1.8f : 1.0f);
-                camera.pos += moveDir * moveSpeed * dt;
-                if (isBindingPressed(window, jmp)) camera.pos.y += moveSpeed * dt;
-                if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) camera.pos.y -= moveSpeed * dt;
+                player.position += moveDir * moveSpeed * dt;
+                if (isBindingPressed(window, jmp)) player.position.y += moveSpeed * dt;
+                if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) player.position.y -= moveSpeed * dt;
             } else {
                 camera.velocity = glm::vec3(0.0f);
             }
 
             const float yawDelta   = camera.yaw   - prevYaw;
             const float pitchDelta = camera.pitch - prevPitch;
-            prevYaw   = camera.yaw;
+            prevYaw = camera.yaw;
             prevPitch = camera.pitch;
-
             const glm::vec2 instantAngVel(yawDelta / std::max(dt, 0.001f), pitchDelta / std::max(dt, 0.001f));
             smoothedAngVel = glm::mix(smoothedAngVel, instantAngVel, 0.2f);
 
-            world.update(camera.pos);
+            entities.update(dt, world);
+            world.update(player.position);
 
             const world::RaycastResult hit = ctx.cursorCaptured
-                ? world::raycastWorld(world, camera.pos, camera.forward(), 8.0f)
+                ? world::raycastWorld(world, player.position, camera.forward(), 8.0f)
                 : world::RaycastResult{};
 
             if (ctx.breakRequested) {
                 ctx.breakRequested = false;
-                if (hit.hit) world.setBlock(hit.bx, hit.by, hit.bz, world::BlockType::Air);
+                if (hit.hit) {
+                    const world::BlockType broken = world.getBlock(hit.bx, hit.by, hit.bz);
+                    world.setBlock(hit.bx, hit.by, hit.bz, world::BlockType::Air);
+                    const world::ItemId drop = world::itemIdFromBlockType(broken);
+                    if (drop != world::ItemId::None) {
+                        glm::vec3 pos(static_cast<float>(hit.bx) + 0.5f,
+                                      static_cast<float>(hit.by) + 0.5f,
+                                      static_cast<float>(hit.bz) + 0.5f);
+                        glm::vec3 vel(0.0f, 3.0f, 0.0f);
+                        entities.spawnItem(pos, world::ItemStack{drop, 1}, vel);
+                    }
+                }
             }
             if (ctx.placeRequested) {
                 ctx.placeRequested = false;
                 if (hit.hit) {
-                    int px = hit.bx + hit.nx;
-                    int py = hit.by + hit.ny;
-                    int pz = hit.bz + hit.nz;
-                    glm::ivec3 camVoxel(
-                        static_cast<int>(std::floor(camera.pos.x)),
-                        static_cast<int>(std::floor(camera.pos.y)),
-                        static_cast<int>(std::floor(camera.pos.z)));
-                    if (glm::ivec3(px, py, pz) != camVoxel) {
-                        world::BlockType selected = world::BlockType::Stone;
-                        if (auto* worldHud = renderer.uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-                            selected = worldHud->currentBlock();
+                    auto& stack = player.inventory.selected();
+                    if (!stack.empty()) {
+                        const auto& def = world::itemDef(stack.id);
+                        if (def.placeable != world::BlockType::Air) {
+                            int px = hit.bx + hit.nx, py = hit.by + hit.ny, pz = hit.bz + hit.nz;
+                            glm::ivec3 camVoxel(
+                                static_cast<int>(std::floor(player.position.x)),
+                                static_cast<int>(std::floor(player.position.y)),
+                                static_cast<int>(std::floor(player.position.z)));
+                            if (glm::ivec3(px, py, pz) != camVoxel) {
+                                world.setBlock(px, py, pz, def.placeable);
+                                player.inventory.removeFromSlot(static_cast<size_t>(player.inventory.selectedHotbarSlot()), 1);
+                            }
                         }
-                        world.setBlock(px, py, pz, selected);
                     }
                 }
             }
 
             glm::vec4 highlight(0.0f);
-            if (hit.hit)
-                highlight = glm::vec4(static_cast<float>(hit.bx), static_cast<float>(hit.by), static_cast<float>(hit.bz), 1.0f);
+            if (hit.hit) highlight = glm::vec4(static_cast<float>(hit.bx), static_cast<float>(hit.by), static_cast<float>(hit.bz), 1.0f);
 
             const VkExtent2D ext = renderer.swapchainExtent();
-            const float aspect = (ext.width > 0 && ext.height > 0) ? static_cast<float>(ext.width) / static_cast<float>(ext.height) : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
-            const glm::mat4 view = glm::lookAt(camera.pos, camera.pos + camera.forward(), glm::vec3(0.0f, 1.0f, 0.0f));
+            const float aspect = (ext.width > 0 && ext.height > 0)
+                ? static_cast<float>(ext.width) / static_cast<float>(ext.height)
+                : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
+            const glm::mat4 view = glm::lookAt(player.position, player.position + camera.forward(), glm::vec3(0.0f, 1.0f, 0.0f));
             glm::mat4 proj = glm::perspective(glm::radians(settings.fovDegrees), aspect, 0.1f, 500.0f);
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
@@ -402,18 +398,18 @@ int main() {
             metrics.processCpuPercent = procMon.cpuPercent();
             metrics.processRamMb = procMon.ramMb();
             metrics.processVramMb = procMon.vramMb();
-            metrics.camX = camera.pos.x;
-            metrics.camY = camera.pos.y;
-            metrics.camZ = camera.pos.z;
+            metrics.camX = player.position.x;
+            metrics.camY = player.position.y;
+            metrics.camZ = player.position.z;
 
             if (debugVisible) {
                 const world::gen::Biome playerBiome = world.biomeAt(
-                    static_cast<int>(std::floor(camera.pos.x)),
-                    static_cast<int>(std::floor(camera.pos.z)));
+                    static_cast<int>(std::floor(player.position.x)),
+                    static_cast<int>(std::floor(player.position.z)));
                 metrics.currentBiome = world::gen::biomeName(playerBiome);
             }
 
-            if (renderer.drawFrame(viewProj, camera.pos, smoothedAngVel, world, metrics, highlight)) {
+            if (renderer.drawFrame(viewProj, player.position, smoothedAngVel, world, metrics, highlight, &entities)) {
                 world.clearPendingUpdates();
             }
 
@@ -421,8 +417,7 @@ int main() {
                 const double targetFrameSec = 1.0 / static_cast<double>(settings.fpsLimit);
                 const double elapsed = glfwGetTime() - frameStart;
                 if (elapsed < targetFrameSec) {
-                    const double rem = targetFrameSec - elapsed;
-                    std::this_thread::sleep_for(std::chrono::duration<double>(rem));
+                    std::this_thread::sleep_for(std::chrono::duration<double>(targetFrameSec - elapsed));
                 }
             }
         }
