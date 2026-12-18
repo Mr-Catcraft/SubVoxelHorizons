@@ -54,10 +54,11 @@ bool isBindingPressed(GLFWwindow* window, const app::KeyBinding& b) {
     return b.code != GLFW_KEY_UNKNOWN && glfwGetKey(window, b.code) == GLFW_PRESS;
 }
 
-void syncWorldHudVisibility(AppContext* ctx) {
+void syncWorldHudState(AppContext* ctx) {
     if (!ctx || !ctx->renderer) return;
     if (auto* worldHud = ctx->renderer->uiManager().getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-        worldHud->setVisible(ctx->cursorCaptured);
+        worldHud->setVisible(true);
+        worldHud->setCrosshairVisible(ctx->cursorCaptured);
     }
 }
 
@@ -69,7 +70,7 @@ void setPauseState(AppContext* ctx, bool paused) {
     if (ctx->renderer) {
         ctx->renderer->uiManager().setPauseMenuVisible(paused);
         if (!paused) ctx->renderer->uiManager().setSettingsMenuVisible(false);
-        syncWorldHudVisibility(ctx);
+        syncWorldHudState(ctx);
     }
 }
 
@@ -80,7 +81,7 @@ void openSettingsFromPause(AppContext* ctx) {
     glfwSetInputMode(ctx->window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     ctx->renderer->uiManager().setPauseMenuVisible(false);
     ctx->renderer->uiManager().setSettingsMenuVisible(true);
-    syncWorldHudVisibility(ctx);
+    syncWorldHudState(ctx);
 }
 
 void returnToPauseFromSettings(AppContext* ctx) {

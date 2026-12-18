@@ -23,14 +23,10 @@ float computeSunShadeFactor() {
 }
 
 void transitionImageLayoutCmd(
-    VkCommandBuffer cmd,
-    VkImage image,
-    VkImageLayout oldLayout,
-    VkImageLayout newLayout,
-    VkAccessFlags srcAccess,
-    VkAccessFlags dstAccess,
-    VkPipelineStageFlags srcStage,
-    VkPipelineStageFlags dstStage
+    VkCommandBuffer cmd, VkImage image,
+    VkImageLayout oldLayout, VkImageLayout newLayout,
+    VkAccessFlags srcAccess, VkAccessFlags dstAccess,
+    VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage
 ) {
     VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     bar.oldLayout = oldLayout;
@@ -578,6 +574,17 @@ void VulkanRenderer::recordCommandBuffer(
             vkCmdDrawIndirect(cmd, indirectBuffer_, frameOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
         }
 
+        // Water BEFORE items: water uses depth test against chunks only (no items in depth buffer yet),
+        // so its color computation is not affected by item geometry.
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
+        if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
+            vkCmdDrawIndirectCount_(cmd, indirectBuffer_, waterOffset, drawCountBuffer_, countOffset + sizeof(uint32_t),
+                totalChunks_, sizeof(VkDrawIndirectCommand));
+        } else {
+            vkCmdDrawIndirect(cmd, indirectBuffer_, waterOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
+        }
+
         if (itemVertexCount_ > 0 && itemPipeline_ != VK_NULL_HANDLE && itemVertexBuffer_ != VK_NULL_HANDLE) {
             ItemPushConstants ipc{};
             ipc.viewProj = viewProj;
@@ -588,15 +595,6 @@ void VulkanRenderer::recordCommandBuffer(
             VkDeviceSize off = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &itemVertexBuffer_, &off);
             vkCmdDraw(cmd, itemVertexCount_, 1, 0, 0);
-        }
-
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
-        if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
-            vkCmdDrawIndirectCount_(cmd, indirectBuffer_, waterOffset, drawCountBuffer_, countOffset + sizeof(uint32_t),
-                totalChunks_, sizeof(VkDrawIndirectCommand));
-        } else {
-            vkCmdDrawIndirect(cmd, indirectBuffer_, waterOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
         }
     }
 
@@ -651,11 +649,38 @@ void VulkanRenderer::recordCommandBuffer(
 
     auto* pauseMenu = uiManager_.getLayer<ui::PauseMenu>(ui::UiLayer::PauseMenu);
     auto* settingsMenu = uiManager_.getLayer<ui::SettingsMenu>(ui::UiLayer::SettingsMenu);
+    auto* worldHud = uiManager_.getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay);
+    auto* debugHud = uiManager_.getLayer<ui::DebugHud>(ui::UiLayer::DebugF3);
+
     const bool pauseVisible = pauseMenu && pauseMenu->wantsFrame();
     const bool settingsVisible = settingsMenu && settingsMenu->wantsFrame();
     const bool menuOverlayActive = pauseVisible || settingsVisible;
 
-    if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE) {
+    const bool worldHudVisible = worldHud && worldHud->isVisible();
+    const bool debugHudVisible = debugHud && debugHud->isVisible();
+    const bool anyHudVisible = worldHudVisible || debugHudVisible;
+
+    // HUD pass 1: draw HUD (hotbar, crosshair, F3) into swapchain
+    if (anyHudVisible) {
+        VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        hudRp.renderPass = hudRenderPass_;
+        hudRp.framebuffer = hudFramebuffers_[imageIndex];
+        hudRp.renderArea = {{0, 0}, swapchainExtent_};
+        hudRp.clearValueCount = 0;
+        hudRp.pClearValues = nullptr;
+        vkCmdBeginRenderPass(cmd, &hudRp, VK_SUBPASS_CONTENTS_INLINE);
+
+        vkCmdSetViewport(cmd, 0, 1, &vp);
+        vkCmdSetScissor(cmd, 0, 1, &sc);
+
+        if (worldHudVisible) worldHud->renderInRenderPass(cmd, metrics);
+        if (debugHudVisible) debugHud->renderInRenderPass(cmd, metrics);
+
+        vkCmdEndRenderPass(cmd);
+    }
+
+    // HUD pass 2: blur (source includes HUD) + pause/settings on top
+    if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
         transitionImageLayoutCmd(cmd, swapchainImages_[imageIndex],
             VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
@@ -682,35 +707,23 @@ void VulkanRenderer::recordCommandBuffer(
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
             VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-    }
 
-    VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    hudRp.renderPass = hudRenderPass_;
-    hudRp.framebuffer = hudFramebuffers_[imageIndex];
-    hudRp.renderArea = {{0, 0}, swapchainExtent_};
-    hudRp.clearValueCount = 0;
-    hudRp.pClearValues = nullptr;
-    vkCmdBeginRenderPass(cmd, &hudRp, VK_SUBPASS_CONTENTS_INLINE);
+        VkRenderPassBeginInfo hudRp2{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        hudRp2.renderPass = hudRenderPass_;
+        hudRp2.framebuffer = hudFramebuffers_[imageIndex];
+        hudRp2.renderArea = {{0, 0}, swapchainExtent_};
+        hudRp2.clearValueCount = 0;
+        hudRp2.pClearValues = nullptr;
+        vkCmdBeginRenderPass(cmd, &hudRp2, VK_SUBPASS_CONTENTS_INLINE);
 
-    vkCmdSetViewport(cmd, 0, 1, &vp);
-    vkCmdSetScissor(cmd, 0, 1, &sc);
+        vkCmdSetViewport(cmd, 0, 1, &vp);
+        vkCmdSetScissor(cmd, 0, 1, &sc);
 
-    if (auto* worldHud = uiManager_.getLayer<ui::WorldHud>(ui::UiLayer::WorldOverlay)) {
-        if (worldHud->isVisible()) worldHud->renderInRenderPass(cmd, metrics);
-    }
-
-    if (auto* debugHud = uiManager_.getLayer<ui::DebugHud>(ui::UiLayer::DebugF3)) {
-        if (debugHud->isVisible()) debugHud->renderInRenderPass(cmd, metrics);
-    }
-
-    if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
         UiBlurPushConstants blurPc{};
         blurPc.params = glm::vec4(
             1.0f / static_cast<float>(std::max(1u, swapchainExtent_.width)),
             1.0f / static_cast<float>(std::max(1u, swapchainExtent_.height)),
-            3.2f,
-            0.35f
-        );
+            3.2f, 0.35f);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, uiBlurPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, uiBlurPipelineLayout_, 0, 1, &uiBlurDescSet_, 0, nullptr);
         vkCmdPushConstants(cmd, uiBlurPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(blurPc), &blurPc);
@@ -718,9 +731,9 @@ void VulkanRenderer::recordCommandBuffer(
 
         if (pauseVisible) pauseMenu->renderInRenderPass(cmd, metrics);
         if (settingsVisible) settingsMenu->renderInRenderPass(cmd, metrics);
-    }
 
-    vkCmdEndRenderPass(cmd);
+        vkCmdEndRenderPass(cmd);
+    }
 
     prevViewProj_ = viewProj;
     hasPrevViewProj_ = true;
