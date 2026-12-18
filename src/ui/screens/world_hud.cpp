@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace ui {
@@ -29,6 +30,48 @@ uint32_t packColor(VkFormat format, uint8_t r, uint8_t g, uint8_t b, uint8_t a) 
                    (static_cast<uint32_t>(g) << 8) |
                    static_cast<uint32_t>(b);
     }
+}
+
+void drawCountOutlined(
+    std::vector<uint32_t>& pixels,
+    uint32_t imgW, uint32_t imgH,
+    int x, int y,
+    int scale,
+    const std::string& text,
+    uint32_t fgColor,
+    uint32_t outlineColor
+) {
+    if (text.empty()) return;
+    const int off = std::max(1, scale / 2);
+    const int advance = (text.size() >= 3 ? 7 : 8) * scale;
+
+    const int dirs[8][2] = {
+        {-off, -off}, {off, -off}, {-off, off}, {off, off},
+        {-off, 0},    {off, 0},    {0, -off},   {0, off}
+    };
+
+    for (int d = 0; d < 8; ++d) {
+        int cursorX = x + dirs[d][0];
+        const int cy = y + dirs[d][1];
+        for (char ch : text) {
+            font::drawChar(pixels, imgW, imgH, cursorX, cy, scale,
+                           static_cast<unsigned char>(ch), outlineColor);
+            cursorX += advance;
+        }
+    }
+
+    int cursorX = x;
+    for (char ch : text) {
+        font::drawChar(pixels, imgW, imgH, cursorX, y, scale,
+                       static_cast<unsigned char>(ch), fgColor);
+        cursorX += advance;
+    }
+}
+
+int measureCountWidth(const std::string& text, int scale) {
+    if (text.empty()) return 0;
+    const int advance = (text.size() >= 3 ? 7 : 8) * scale;
+    return static_cast<int>(text.size() - 1) * advance + 8 * scale;
 }
 
 }
@@ -211,7 +254,7 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
     const int textScale = std::max(1, static_cast<int>(std::round(2.0f * uiScale_)));
 
     const int count = static_cast<int>(world::Inventory::HotbarSize);
-    const float slotSize = std::clamp(48.0f * uiScale_, 32.0f, 72.0f);
+    const float slotSize = std::clamp(64.0f * uiScale_, 40.0f, 96.0f);
     const float slotGap  = std::clamp(4.0f * uiScale_, 2.0f, 8.0f);
     const float totalW   = count * slotSize + (count - 1) * slotGap;
     const float hotbarX  = (fw - totalW) * 0.5f;
@@ -253,14 +296,17 @@ void WorldHud::updateTexture(VkCommandBuffer cmd, const DebugMetrics&, uint32_t 
         font::drawString(pixels, uw, uh, nameX, nameY, textScale, name, fgCol);
     }
 
+    const int countH = 8 * textScale;
     for (int i = 0; i < count; ++i) {
         const auto& s = inventory_->slot(static_cast<size_t>(i));
         if (!s.empty() && s.count > 1) {
             const std::string cntStr = std::to_string(s.count);
-            const int cntW = font::measureStringWidth(cntStr, textScale);
-            const int cntX = static_cast<int>(std::round(pad + i * (slotSize + slotGap) + slotSize - static_cast<float>(cntW) - 3.0f * uiScale_));
-            const int cntY = static_cast<int>(std::round(pad + nameCharH + nameGap + slotSize - static_cast<float>(nameCharH) - 3.0f * uiScale_));
-            font::drawStringOutlined(pixels, uw, uh, cntX, cntY, textScale, cntStr, fgCol, blackCol);
+            const int cntW = measureCountWidth(cntStr, textScale);
+            const int cntX = static_cast<int>(std::round(
+                pad + i * (slotSize + slotGap) + slotSize - static_cast<float>(cntW) - 3.0f * uiScale_));
+            const int cntY = static_cast<int>(std::round(
+                pad + nameCharH + nameGap + slotSize - static_cast<float>(countH) - 3.0f * uiScale_));
+            drawCountOutlined(pixels, uw, uh, cntX, cntY, textScale, cntStr, fgCol, blackCol);
         }
     }
 
@@ -334,7 +380,7 @@ void WorldHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
     const float fw = static_cast<float>(extent_.width);
     const float fh = static_cast<float>(extent_.height);
 
-    {
+    if (showCrosshair_) {
         const float cx = fw * 0.5f;
         const float cy = fh * 0.5f;
         const float gap = std::max(2.0f, std::round(4.0f * uiScale_));
@@ -355,7 +401,7 @@ void WorldHud::renderInRenderPass(VkCommandBuffer cmd, const DebugMetrics&) {
     }
 
     const int count = static_cast<int>(world::Inventory::HotbarSize);
-    const float slotSize = std::clamp(48.0f * uiScale_, 32.0f, 72.0f);
+    const float slotSize = std::clamp(64.0f * uiScale_, 40.0f, 96.0f);
     const float slotGap  = std::clamp(4.0f * uiScale_, 2.0f, 8.0f);
     const float totalW   = count * slotSize + (count - 1) * slotGap;
     const float hotbarX  = (fw - totalW) * 0.5f;

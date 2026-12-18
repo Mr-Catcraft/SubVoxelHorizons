@@ -25,6 +25,7 @@ public:
     void update(float dt) override;
 
     void setInventory(const world::Inventory* inventory) { inventory_ = inventory; }
+    void setCrosshairVisible(bool visible) { showCrosshair_ = visible; }
 
     void onSwapchainRecreated(VkFormat format, VkExtent2D extent) override;
     void updateTexture(VkCommandBuffer cmd, const DebugMetrics& metrics, uint32_t frameIndex) override;
@@ -33,6 +34,7 @@ public:
 private:
     bool visible_ = true;
     bool dirty_ = true;
+    bool showCrosshair_ = true;
     float globalTime_ = 0.0f;
     float uiScale_ = 1.0f;
 
