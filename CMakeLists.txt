@@ -69,6 +69,10 @@ add_executable(SubVoxelHorizons
     src/world/world.cpp
     src/world/world.hpp
     src/world/thread_pool.hpp
+    src/world/far_mesh.hpp
+    src/world/far_mesh.cpp
+    src/world/far_world.hpp
+    src/world/far_world.cpp
 
     src/world/gen/rng.hpp
     src/world/gen/noise.hpp
@@ -131,6 +135,8 @@ set(SHADER_FILES
     assets/shaders/sky.frag
     assets/shaders/item.vert
     assets/shaders/item.frag
+    assets/shaders/far.vert
+    assets/shaders/far_water.vert
     assets/shaders/hud_bg.vert
     assets/shaders/hud_bg.frag
     assets/shaders/hud_text.vert

@@ -350,6 +350,39 @@ void VulkanRenderer::recordHiZBuild(VkCommandBuffer cmd) {
     }
 }
 
+void VulkanRenderer::recordFarCull(VkCommandBuffer cmd, const glm::mat4& viewProj, const glm::vec3& camPos) {
+    if (computePipeline_ == VK_NULL_HANDLE) return;
+    if (farComputeDescSets_.empty()) return;
+
+    CullPushConstants pc{};
+    pc.viewProj = viewProj;
+    pc.prevViewProj = viewProj;
+    pc.camPosAndEnableView = glm::vec4(camPos, 0.0f);
+    pc.screenParams = glm::vec4(
+        static_cast<float>(swapchainExtent_.width),
+        static_cast<float>(swapchainExtent_.height),
+        static_cast<float>(hizWidth_),
+        static_cast<float>(hizHeight_));
+    pc.camAngVel = glm::vec4(0.0f);
+    pc.hizParams = glm::vec4(
+        static_cast<float>(hizMipCount_),
+        0.0f,
+        0.0f,
+        drawIndirectCountSupported_ ? 1.0f : 0.0f);
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipelineLayout_, 0, 1, &farComputeDescSets_[currentFrame_], 0, nullptr);
+    vkCmdPushConstants(cmd, computePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vkCmdDispatch(cmd, (MAX_FAR_SLOTS + 63) / 64, 1, 1);
+
+    VkMemoryBarrier bar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    bar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    bar.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        0, 1, &bar, 0, nullptr, 0, nullptr);
+}
+
 void VulkanRenderer::ensureItemVertexBuffer(VkDeviceSize requiredBytes) {
     if (itemVertexBuffer_ != VK_NULL_HANDLE && itemVertexCapacity_ >= requiredBytes) return;
 
@@ -458,8 +491,13 @@ void VulkanRenderer::buildItemVertices(const world::EntityManager* entities) {
 void VulkanRenderer::recordCommandBuffer(
     VkCommandBuffer cmd, uint32_t imageIndex, const glm::mat4& viewProj,
     const glm::vec3& camPos, const glm::vec2& camAngularVel, const glm::vec4& highlightBlock,
-    const std::vector<world::ChunkMeshUpdate>& updates, ui::DebugMetrics& metrics)
+    const std::vector<world::ChunkMeshUpdate>& updates,
+    const std::vector<world::FarChunkUpdate>& farUpdates,
+    uint32_t farActiveColumns,
+    ui::DebugMetrics& metrics)
 {
+    (void)farActiveColumns;
+
     VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(cmd, &beginInfo);
 
@@ -480,10 +518,15 @@ void VulkanRenderer::recordCommandBuffer(
     }
 
     applyChunkUpdates(cmd, updates);
+    applyFarChunkUpdates(cmd, farUpdates);
 
     if (drawCountBufferMapped_) {
         std::memset(static_cast<uint8_t*>(drawCountBufferMapped_) + currentFrame_ * drawCountFrameBytes_,
             0, static_cast<size_t>(drawCountDataBytes_));
+    }
+    if (farDrawCountBufferMapped_) {
+        std::memset(static_cast<uint8_t*>(farDrawCountBufferMapped_) + currentFrame_ * farDrawCountFrameBytes_,
+            0, static_cast<size_t>(farDrawCountDataBytes_));
     }
 
     VkMemoryBarrier hostBar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -525,6 +568,8 @@ void VulkanRenderer::recordCommandBuffer(
             VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
             0, 1, &bar, 0, nullptr, 0, nullptr);
     }
+
+    recordFarCull(cmd, viewProj, camPos);
 
     std::array<VkClearValue, 2> clearValues{};
     clearValues[0].color = {{0.0f, 0.0f, 0.0f, 1.0f}};
@@ -574,8 +619,32 @@ void VulkanRenderer::recordCommandBuffer(
             vkCmdDrawIndirect(cmd, indirectBuffer_, frameOffset, totalChunks_, sizeof(VkDrawIndirectCommand));
         }
 
-        // Water BEFORE items: water uses depth test against chunks only (no items in depth buffer yet),
-        // so its color computation is not affected by item geometry.
+        if (farPipeline_ != VK_NULL_HANDLE && farIndirectBuffer_ != VK_NULL_HANDLE && farDrawCountBuffer_ != VK_NULL_HANDLE
+            && !farWorldDescSets_.empty()) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, farPipeline_);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &farWorldDescSets_[currentFrame_], 0, nullptr);
+            vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+
+            const VkDeviceSize farFrameOffset = static_cast<VkDeviceSize>(currentFrame_) * farIndirectFrameBytes_;
+            const VkDeviceSize farCountOffset = static_cast<VkDeviceSize>(currentFrame_) * farDrawCountFrameBytes_;
+            if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
+                vkCmdDrawIndirectCount_(cmd, farIndirectBuffer_, farFrameOffset, farDrawCountBuffer_, farCountOffset,
+                    MAX_FAR_SLOTS, sizeof(VkDrawIndirectCommand));
+            } else {
+                vkCmdDrawIndirect(cmd, farIndirectBuffer_, farFrameOffset, MAX_FAR_SLOTS, sizeof(VkDrawIndirectCommand));
+            }
+        }
+
+        if (farWaterPipeline_ != VK_NULL_HANDLE && farWaterIndirectBuffer_ != VK_NULL_HANDLE
+            && !farWorldDescSets_.empty()) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, farWaterPipeline_);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &farWorldDescSets_[currentFrame_], 0, nullptr);
+            vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+
+            const VkDeviceSize farWaterOffset = static_cast<VkDeviceSize>(currentFrame_) * farWaterIndirectFrameBytes_;
+            vkCmdDrawIndirect(cmd, farWaterIndirectBuffer_, farWaterOffset, MAX_FAR_SLOTS, sizeof(VkDrawIndirectCommand));
+        }
+
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
         if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
@@ -660,7 +729,6 @@ void VulkanRenderer::recordCommandBuffer(
     const bool debugHudVisible = debugHud && debugHud->isVisible();
     const bool anyHudVisible = worldHudVisible || debugHudVisible;
 
-    // HUD pass 1: draw HUD (hotbar, crosshair, F3) into swapchain
     if (anyHudVisible) {
         VkRenderPassBeginInfo hudRp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         hudRp.renderPass = hudRenderPass_;
@@ -679,7 +747,6 @@ void VulkanRenderer::recordCommandBuffer(
         vkCmdEndRenderPass(cmd);
     }
 
-    // HUD pass 2: blur (source includes HUD) + pause/settings on top
     if (menuOverlayActive && blurSourceImage_ != VK_NULL_HANDLE && uiBlurPipeline_ != VK_NULL_HANDLE) {
         transitionImageLayoutCmd(cmd, swapchainImages_[imageIndex],
             VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -744,7 +811,8 @@ void VulkanRenderer::recordCommandBuffer(
 bool VulkanRenderer::drawFrame(
     const glm::mat4& viewProj, const glm::vec3& camPos,
     const glm::vec2& camAngularVel,
-    const world::World& world, ui::DebugMetrics& metrics,
+    const world::World& world, const world::FarWorld& farWorld,
+    ui::DebugMetrics& metrics,
     const glm::vec4& highlightBlock,
     const world::EntityManager* entities)
 {
@@ -763,6 +831,8 @@ bool VulkanRenderer::drawFrame(
 
     vkWaitForFences(device_, 1, &inFlightFences_[currentFrame_], VK_TRUE, UINT64_MAX);
     processRetiredQuadRanges();
+    processRetiredFarQuadRanges();
+
     uint32_t imageIndex;
     VkResult acquireRes = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, imageAvailableSemaphores_[currentFrame_], VK_NULL_HANDLE, &imageIndex);
 
@@ -787,7 +857,7 @@ bool VulkanRenderer::drawFrame(
 
     vkResetFences(device_, 1, &inFlightFences_[currentFrame_]);
     vkResetCommandBuffer(commandBuffers_[currentFrame_], 0);
-    recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewProj, camPos, camAngularVel, highlightBlock, world.pendingUpdates(), metrics);
+    recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewProj, camPos, camAngularVel, highlightBlock, world.pendingUpdates(), farWorld.pendingUpdates(), farWorld.activeColumnCount(), metrics);
 
     VkSemaphore waitSemaphores[] = {imageAvailableSemaphores_[currentFrame_]};
     VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};

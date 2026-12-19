@@ -21,6 +21,7 @@ VulkanRenderer::~VulkanRenderer() {
     uiManager_.clear();
     uiRenderer_.reset();
     destroyItemVertexBuffer();
+    destroyFarResources();
     destroyAllWorldBuffers();
 
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -120,6 +121,7 @@ void VulkanRenderer::initVulkan() {
     createBloomResources();
     ensureQuadArena(1u << 22);
     updateMaterialTable();
+    ensureFarResources();
     createFramebuffers();
     createSyncObjects();
 }

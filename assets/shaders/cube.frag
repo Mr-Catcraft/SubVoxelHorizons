@@ -49,7 +49,7 @@ void main() {
 
     vec3 toCam = vWorldPos - pc.camPos.xyz;
     vec3 fogColor = vec3(0.48, 0.66, 0.88);
-    float fogDensity = 0.003;
+    float fogDensity = 0.0012;
 
     if (pc.camPos.y < 64.0) {
         fogColor = vec3(0.1, 0.3, 0.6);

@@ -2,6 +2,7 @@
 
 #define GLFW_INCLUDE_VULKAN
 #include "app/game_settings.hpp"
+#include "world/far_world.hpp"
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/ui_manager.hpp"
 #include "ui/ui_types.hpp"
@@ -88,6 +89,7 @@ public:
         const glm::vec3& camPos,
         const glm::vec2& camAngularVel,
         const world::World& world,
+        const world::FarWorld& farWorld,
         ui::DebugMetrics& metrics,
         const glm::vec4& highlightBlock,
         const world::EntityManager* entities
@@ -288,6 +290,57 @@ private:
     VkDeviceMemory materialUboMemory_ = VK_NULL_HANDLE;
     void* materialUboMapped_ = nullptr;
 
+    static constexpr uint32_t MAX_FAR_SLOTS = 65536;
+
+    VkPipeline farPipeline_ = VK_NULL_HANDLE;
+    VkPipeline farWaterPipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorPool farWorldDescPool_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> farWorldDescSets_;
+
+    VkDescriptorPool farComputeDescPool_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> farComputeDescSets_;
+
+    VkBuffer farQuadSsbo_ = VK_NULL_HANDLE;
+    VkDeviceMemory farQuadSsboMemory_ = VK_NULL_HANDLE;
+    VkDeviceSize farQuadSsboCapacityBytes_ = 0;
+    uint32_t farQuadArenaCapacityQuads_ = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> farQuadFreeRanges_;
+    std::vector<QuadRange> farSlotQuadRanges_;
+    std::vector<RetiredQuadRange> farRetiredQuadRanges_;
+
+    VkBuffer farQuadStaging_ = VK_NULL_HANDLE;
+    VkDeviceMemory farQuadStagingMemory_ = VK_NULL_HANDLE;
+    void* farQuadStagingMapped_ = nullptr;
+    VkDeviceSize farQuadStagingFrameBytes_ = 0;
+    VkDeviceSize farQuadStagingCapacityBytes_ = 0;
+    std::vector<VkBufferCopy> farQuadCopies_;
+
+    VkBuffer farChunkInfoSsbo_ = VK_NULL_HANDLE;
+    VkDeviceMemory farChunkInfoSsboMemory_ = VK_NULL_HANDLE;
+    void* farChunkInfoSsboMapped_ = nullptr;
+    VkDeviceSize farChunkInfoFrameBytes_ = 0;
+    VkDeviceSize farChunkInfoDataBytes_ = 0;
+    std::vector<world::ChunkGPUInfo> farChunkInfoCpu_;
+
+    VkBuffer farIndirectBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory farIndirectBufferMemory_ = VK_NULL_HANDLE;
+    void* farIndirectBufferMapped_ = nullptr;
+    VkDeviceSize farIndirectFrameBytes_ = 0;
+    VkDeviceSize farIndirectDataBytes_ = 0;
+
+    VkBuffer farDrawCountBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory farDrawCountBufferMemory_ = VK_NULL_HANDLE;
+    void* farDrawCountBufferMapped_ = nullptr;
+    VkDeviceSize farDrawCountFrameBytes_ = 0;
+    VkDeviceSize farDrawCountDataBytes_ = 0;
+
+    VkBuffer farWaterIndirectBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory farWaterIndirectBufferMemory_ = VK_NULL_HANDLE;
+    void* farWaterIndirectBufferMapped_ = nullptr;
+    VkDeviceSize farWaterIndirectFrameBytes_ = 0;
+    VkDeviceSize farWaterIndirectDataBytes_ = 0;
+
     std::vector<RetiredBuffer> retiredBuffers_;
     uint32_t frameCounter_ = 0;
     uint64_t submitCounter_ = 0;
@@ -322,6 +375,8 @@ private:
     void createComputeDescriptorsAndPipeline();
     void createSkyPipeline();
     void createItemPipeline();
+    void createFarPipeline();
+    void createFarWaterPipeline();
     void createHiZResources();
     void createHiZBuildPipeline();
     void createHiZDownsamplePipeline();
@@ -355,6 +410,16 @@ private:
     void ensureItemVertexBuffer(VkDeviceSize requiredBytes);
     void buildItemVertices(const world::EntityManager* entities);
 
+    void ensureFarResources();
+    void destroyFarResources();
+    void updateFarDescriptors();
+    void ensureFarQuadArena(uint32_t requiredQuads);
+    void ensureFarQuadStaging(VkDeviceSize perFrameBytes);
+    bool allocFarQuadRange(uint32_t count, uint32_t& offset);
+    void releaseFarQuadRange(uint32_t offset, uint32_t count);
+    void processRetiredFarQuadRanges();
+    void applyFarChunkUpdates(VkCommandBuffer cmd, const std::vector<world::FarChunkUpdate>& updates);
+
     void cleanupSwapchain();
     void recreateSwapchain();
 
@@ -366,6 +431,7 @@ private:
     void recordHiZBuild(VkCommandBuffer cmd);
     void recordBloom(VkCommandBuffer cmd);
     void recordPost(VkCommandBuffer cmd, uint32_t imageIndex);
+    void recordFarCull(VkCommandBuffer cmd, const glm::mat4& viewProj, const glm::vec3& camPos);
     void recordCommandBuffer(
         VkCommandBuffer cmd,
         uint32_t imageIndex,
@@ -374,6 +440,8 @@ private:
         const glm::vec2& camAngularVel,
         const glm::vec4& highlightBlock,
         const std::vector<world::ChunkMeshUpdate>& updates,
+        const std::vector<world::FarChunkUpdate>& farUpdates,
+        uint32_t farActiveColumns,
         ui::DebugMetrics& metrics
     );
 };

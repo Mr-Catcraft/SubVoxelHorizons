@@ -9,6 +9,7 @@
 #include "ui/ui_types.hpp"
 #include "entity/entity_manager.hpp"
 #include "block/item.hpp"
+#include "world/far_world.hpp"
 #include "world/raycast.hpp"
 #include "block/voxel_format.hpp"
 #include "world/world.hpp"
@@ -30,6 +31,8 @@ namespace {
 
 constexpr uint32_t INITIAL_WIDTH = 1280;
 constexpr uint32_t INITIAL_HEIGHT = 720;
+constexpr uint64_t WORLD_SEED = 12345ULL;
+constexpr float FAR_TIME_BUDGET_MS = 8.0f;
 
 struct AppContext {
     GLFWwindow* window = nullptr;
@@ -214,6 +217,7 @@ int main() {
         app::GameSettings settings{};
 
         world::World world(6);
+        world::FarWorld farWorld(WORLD_SEED);
         world::EntityManager entities;
         world::PlayerEntity& player = entities.createPlayer();
         player.position = glm::vec3(0.0f, 80.0f, 0.0f);
@@ -336,6 +340,11 @@ int main() {
             entities.update(dt, world);
             world.update(player.position);
 
+            const int pcx = static_cast<int>(std::floor(player.position.x / static_cast<float>(world::CHUNK_SIZE_X)));
+            const int pcz = static_cast<int>(std::floor(player.position.z / static_cast<float>(world::CHUNK_SIZE_Z)));
+            const VkExtent2D farExt = renderer.swapchainExtent();
+            farWorld.update(pcx, pcz, FAR_TIME_BUDGET_MS, settings.fovDegrees, farExt.height);
+
             const world::RaycastResult hit = ctx.cursorCaptured
                 ? world::raycastWorld(world, player.position, camera.forward(), 8.0f)
                 : world::RaycastResult{};
@@ -384,7 +393,7 @@ int main() {
                 ? static_cast<float>(ext.width) / static_cast<float>(ext.height)
                 : static_cast<float>(INITIAL_WIDTH) / static_cast<float>(INITIAL_HEIGHT);
             const glm::mat4 view = glm::lookAt(player.position, player.position + camera.forward(), glm::vec3(0.0f, 1.0f, 0.0f));
-            glm::mat4 proj = glm::perspective(glm::radians(settings.fovDegrees), aspect, 0.1f, 500.0f);
+            glm::mat4 proj = glm::perspective(glm::radians(settings.fovDegrees), aspect, 0.1f, 2000.0f);
             proj[1][1] *= -1.0f;
             const glm::mat4 viewProj = proj * view;
 
@@ -410,8 +419,9 @@ int main() {
                 metrics.currentBiome = world::gen::biomeName(playerBiome);
             }
 
-            if (renderer.drawFrame(viewProj, player.position, smoothedAngVel, world, metrics, highlight, &entities)) {
+            if (renderer.drawFrame(viewProj, player.position, smoothedAngVel, world, farWorld, metrics, highlight, &entities)) {
                 world.clearPendingUpdates();
+                farWorld.clearPendingUpdates();
             }
 
             if (settings.fpsLimit > 0) {
