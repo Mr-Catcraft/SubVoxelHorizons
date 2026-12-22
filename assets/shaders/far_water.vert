@@ -49,7 +49,7 @@ void main() {
     uint chunkIdx = gl_InstanceIndex;
     ChunkInfo chunk = chunkSSBO.chunks[chunkIdx];
 
-    if (chunk.offsetCount.z == 0u) {
+    if (chunk.offsetCount.z == 0u || chunk.offsetCount.w != 0u) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         vFaceIndex = 0u; vBlockId = 0u; vFlags = 0u;
         vAo = 1.0; vSunShade = 1.0; vTime = 0.0;
@@ -57,7 +57,7 @@ void main() {
         return;
     }
 
-    uint quadIdx = chunk.offsetCount.x + chunk.offsetCount.y + (uint(gl_VertexIndex) / 6u);
+    uint quadIdx = chunk.offsetCount.x + (uint(gl_VertexIndex) / 6u);
     uint triVert = uint(gl_VertexIndex) % 6u;
 
     uvec2 q = ssbo.quads[quadIdx];
@@ -83,6 +83,7 @@ void main() {
     vec2 uv = cornerUV(cId, w, h);
     vec3 localPos = quadCornerPos(faceIndex, vec3(lx, ly, lz), uv);
     vec3 worldPos = chunk.aabbMin.xyz + localPos;
+
 
     vFaceIndex = faceIndex;
     vBlockId = blockId;

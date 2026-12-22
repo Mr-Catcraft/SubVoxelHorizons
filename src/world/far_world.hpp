@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace world {
@@ -19,6 +20,7 @@ struct FarChunkUpdate {
     int cx = 0;
     int cz = 0;
     std::shared_ptr<FarMeshData> mesh;
+    bool waterSuppressed = false;
 };
 
 class FarWorld {
@@ -34,6 +36,14 @@ public:
     FarWorld& operator=(const FarWorld&) = delete;
 
     void update(int playerChunkX, int playerChunkZ, float timeBudgetMs, float fovDegrees, uint32_t screenHeight);
+    void setNearCovered(int cx, int cz);
+    void clearNearCovered();
+    void setNearWater(int cx, int cz);
+    bool isNearWater(int cx, int cz) const;
+    bool isNearCovered(int cx, int cz) const;
+    bool farColumnHasWater(int cx, int cz) const;
+    void beginNearUpdate();
+    void endNearUpdate();
 
     const std::vector<FarChunkUpdate>& pendingUpdates() const { return pendingUpdates_; }
     void clearPendingUpdates() { pendingUpdates_.clear(); }
@@ -56,6 +66,8 @@ private:
     struct ActiveColumn {
         uint32_t slot = 0;
         int lod = 0;
+        bool waterSuppressed = false;
+        bool hasWater = false;
     };
 
     std::unique_ptr<gen::ClimateSampler> climate_;
@@ -67,6 +79,10 @@ private:
     uint32_t lastScreenH_ = 0;
 
     std::unordered_map<ColumnKey, ActiveColumn, ColumnKeyHash> active_;
+    std::unordered_set<uint64_t> nearCovered_;
+    std::unordered_set<uint64_t> nearWater_;
+    std::unordered_set<uint64_t> prevNearCovered_;
+    std::unordered_set<uint64_t> prevNearWater_;
     std::vector<uint32_t> freeSlots_;
     std::vector<ColumnKey> missingQueue_;
     std::vector<FarChunkUpdate> pendingUpdates_;
@@ -77,6 +93,7 @@ private:
     void rebuildMissingQueue(int pcx, int pcz, float fovDegrees, uint32_t screenHeight);
     void generateColumn(int cx, int cz, int lod);
     int computeLod(int cx, int cz, int pcx, int pcz, float fovDegrees, uint32_t screenHeight) const;
+    void markColumnDirty(int cx, int cz);
 };
 
 }

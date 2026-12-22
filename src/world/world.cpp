@@ -308,8 +308,19 @@ void World::drainCompletedMeshes() {
 
         const uint32_t oldQuads = it->second.mesh ? static_cast<uint32_t>(it->second.mesh->quads.size()) : 0u;
         const uint32_t newQuads = static_cast<uint32_t>(r.mesh->quads.size());
+        const uint32_t oldWater = it->second.mesh ? it->second.mesh->waterCount : 0u;
+        const uint32_t newWater = r.mesh->waterCount;
+        const bool hadMesh = it->second.mesh != nullptr;
 
         it->second.mesh = std::move(r.mesh);
+
+        const ChunkCoord col{r.coord.x, 0, r.coord.z};
+        if (!hadMesh && it->second.mesh) {
+            columnMeshedCount_[col] += 1;
+        }
+        auto& wc = columnWaterCount_[col];
+        wc = wc - oldWater + newWater;
+        if (wc == 0) columnWaterCount_.erase(col);
 
         ChunkMeshUpdate update;
         update.slotIndex = it->second.slotIndex;
@@ -388,6 +399,20 @@ void World::unloadChunk(const ChunkCoord& coord) {
         if (it == chunks_.end()) return;
         slot = it->second.slotIndex;
         totalQuads_.fetch_sub(it->second.mesh ? static_cast<uint32_t>(it->second.mesh->quads.size()) : 0u, std::memory_order_relaxed);
+        if (it->second.mesh && it->second.mesh->waterCount > 0) {
+            auto wit = columnWaterCount_.find(col);
+            if (wit != columnWaterCount_.end()) {
+                const uint32_t wc = it->second.mesh->waterCount;
+                if (wit->second > wc) wit->second -= wc;
+                else columnWaterCount_.erase(wit);
+            }
+        }
+        if (it->second.mesh) {
+            auto mit = columnMeshedCount_.find(col);
+            if (mit != columnMeshedCount_.end() && --mit->second <= 0) {
+                columnMeshedCount_.erase(mit);
+            }
+        }
         chunkBySlot_[slot] = nullptr;
         chunks_.erase(it);
 
@@ -557,6 +582,24 @@ gen::Climate World::climateAt(int wx, int wz) const {
 
 gen::Biome World::biomeAt(int wx, int wz) const {
     return gen::classifyBiome(climateAt(wx, wz));
+}
+
+bool World::columnLoaded(int cx, int cz) const {
+    std::shared_lock lock(chunksMutex_);
+    auto it = columnChunkCount_.find(ChunkCoord{cx, 0, cz});
+    return it != columnChunkCount_.end() && it->second > 0;
+}
+
+bool World::columnHasWater(int cx, int cz) const {
+    std::shared_lock lock(chunksMutex_);
+    auto it = columnWaterCount_.find(ChunkCoord{cx, 0, cz});
+    return it != columnWaterCount_.end() && it->second > 0;
+}
+
+bool World::columnMeshReady(int cx, int cz) const {
+    std::shared_lock lock(chunksMutex_);
+    auto it = columnMeshedCount_.find(ChunkCoord{cx, 0, cz});
+    return it != columnMeshedCount_.end() && it->second > 0;
 }
 
 }

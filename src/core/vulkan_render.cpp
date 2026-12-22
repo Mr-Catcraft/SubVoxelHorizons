@@ -635,14 +635,21 @@ void VulkanRenderer::recordCommandBuffer(
             }
         }
 
-        if (farWaterPipeline_ != VK_NULL_HANDLE && farWaterIndirectBuffer_ != VK_NULL_HANDLE
-            && !farWorldDescSets_.empty()) {
+        if (farWaterPipeline_ != VK_NULL_HANDLE && farIndirectBuffer_ != VK_NULL_HANDLE
+            && farDrawCountBuffer_ != VK_NULL_HANDLE && !farWorldDescSets_.empty()) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, farWaterPipeline_);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &farWorldDescSets_[currentFrame_], 0, nullptr);
             vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 
-            const VkDeviceSize farWaterOffset = static_cast<VkDeviceSize>(currentFrame_) * farWaterIndirectFrameBytes_;
-            vkCmdDrawIndirect(cmd, farWaterIndirectBuffer_, farWaterOffset, MAX_FAR_SLOTS, sizeof(VkDrawIndirectCommand));
+            const VkDeviceSize farFrameOffset = static_cast<VkDeviceSize>(currentFrame_) * farIndirectFrameBytes_;
+            const VkDeviceSize farWaterOffset = farFrameOffset + static_cast<VkDeviceSize>(MAX_FAR_SLOTS) * sizeof(VkDrawIndirectCommand);
+            const VkDeviceSize farCountOffset = static_cast<VkDeviceSize>(currentFrame_) * farDrawCountFrameBytes_;
+            if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
+                vkCmdDrawIndirectCount_(cmd, farIndirectBuffer_, farWaterOffset, farDrawCountBuffer_, farCountOffset + sizeof(uint32_t),
+                    MAX_FAR_SLOTS, sizeof(VkDrawIndirectCommand));
+            } else {
+                vkCmdDrawIndirect(cmd, farIndirectBuffer_, farWaterOffset, MAX_FAR_SLOTS, sizeof(VkDrawIndirectCommand));
+            }
         }
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);

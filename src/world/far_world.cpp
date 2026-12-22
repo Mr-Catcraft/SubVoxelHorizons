@@ -44,11 +44,11 @@ int FarWorld::computeLod(int cx, int cz, int pcx, int pcz,
     const float pxPerBlock = halfH / (dist * tanHalfFov);
     const float chunkPx = static_cast<float>(CHUNK_SIZE_X) * pxPerBlock;
 
-    if (chunkPx >= 64.0f) return 0;
-    if (chunkPx >= 32.0f) return 1;
-    if (chunkPx >= 16.0f) return 2;
-    if (chunkPx >= 8.0f)  return 3;
-    if (chunkPx >= 4.0f)  return 4;
+    if (chunkPx >= 48.0f) return 0;
+    if (chunkPx >= 16.0f) return 1;
+    if (chunkPx >= 6.0f)  return 2;
+    if (chunkPx >= 3.0f)  return 3;
+    if (chunkPx >= 1.5f)  return 4;
     return -1;
 }
 
@@ -63,6 +63,7 @@ void FarWorld::rebuildMissingQueue(int pcx, int pcz, float fovDegrees, uint32_t 
             const int cz = pcz + dz;
             ColumnKey k{cx, cz};
             if (active_.find(k) != active_.end()) continue;
+            if (isNearCovered(cx, cz)) continue;
 
             const int lod = computeLod(cx, cz, pcx, pcz, fovDegrees, screenHeight);
             if (lod < 0) continue;
@@ -137,16 +138,19 @@ void FarWorld::generateColumn(int cx, int cz, int lod) {
     auto mesh = std::make_shared<FarMeshData>(
         buildFarColumnMesh(gridH.data(), gridTop.data(), gridFill.data(), res, step));
 
+    const bool hasWater = mesh->waterCount > 0;
     ColumnKey key{cx, cz};
     auto it = active_.find(key);
     uint32_t slot;
     if (it != active_.end()) {
         slot = it->second.slot;
         it->second.lod = lod;
+        it->second.waterSuppressed = isNearWater(cx, cz) || isNearCovered(cx, cz);
+        it->second.hasWater = hasWater;
     } else {
         slot = allocSlot();
         if (slot == UINT32_MAX) return;
-        active_[key] = ActiveColumn{slot, lod};
+        active_[key] = ActiveColumn{slot, lod, isNearWater(cx, cz) || isNearCovered(cx, cz), hasWater};
     }
 
     FarChunkUpdate upd;
@@ -154,7 +158,97 @@ void FarWorld::generateColumn(int cx, int cz, int lod) {
     upd.cx = cx;
     upd.cz = cz;
     upd.mesh = std::move(mesh);
+    upd.waterSuppressed = isNearWater(cx, cz) || isNearCovered(cx, cz);
     pendingUpdates_.push_back(std::move(upd));
+}
+
+void FarWorld::setNearCovered(int cx, int cz) {
+    nearCovered_.insert((static_cast<uint64_t>(static_cast<uint32_t>(cx)) << 32) |
+                        static_cast<uint32_t>(cz));
+}
+
+void FarWorld::clearNearCovered() {
+    nearCovered_.clear();
+    nearWater_.clear();
+}
+
+void FarWorld::setNearWater(int cx, int cz) {
+    nearWater_.insert((static_cast<uint64_t>(static_cast<uint32_t>(cx)) << 32) |
+                      static_cast<uint32_t>(cz));
+}
+
+bool FarWorld::isNearWater(int cx, int cz) const {
+    const uint64_t packed =
+        (static_cast<uint64_t>(static_cast<uint32_t>(cx)) << 32) |
+        static_cast<uint32_t>(cz);
+    return nearWater_.find(packed) != nearWater_.end();
+}
+
+bool FarWorld::isNearCovered(int cx, int cz) const {
+    const uint64_t packed =
+        (static_cast<uint64_t>(static_cast<uint32_t>(cx)) << 32) |
+        static_cast<uint32_t>(cz);
+    return nearCovered_.find(packed) != nearCovered_.end();
+}
+
+bool FarWorld::farColumnHasWater(int cx, int cz) const {
+    ColumnKey k{cx, cz};
+    auto it = active_.find(k);
+    return it != active_.end() && it->second.hasWater;
+}
+
+void FarWorld::markColumnDirty(int cx, int cz) {
+    ColumnKey k{cx, cz};
+    auto it = active_.find(k);
+    if (it == active_.end()) return;
+    const bool suppressed = isNearWater(cx, cz) || isNearCovered(cx, cz);
+    if (it->second.waterSuppressed == suppressed) return;
+    it->second.waterSuppressed = suppressed;
+    missingQueue_.push_back(k);
+}
+
+void FarWorld::beginNearUpdate() {
+    prevNearCovered_ = std::move(nearCovered_);
+    prevNearWater_ = std::move(nearWater_);
+    nearCovered_.clear();
+    nearWater_.clear();
+}
+
+void FarWorld::endNearUpdate() {
+    auto removeCovered = [this](const std::unordered_set<uint64_t>& prev,
+                                const std::unordered_set<uint64_t>& cur) {
+        for (uint64_t p : cur) {
+            if (prev.find(p) != prev.end()) continue;
+            const int cx = static_cast<int>(static_cast<int32_t>(p >> 32));
+            const int cz = static_cast<int>(static_cast<int32_t>(p & 0xFFFFFFFFu));
+            ColumnKey k{cx, cz};
+            auto it = active_.find(k);
+            if (it != active_.end()) {
+                FarChunkUpdate upd;
+                upd.slot = it->second.slot;
+                upd.cx = cx;
+                upd.cz = cz;
+                upd.mesh = nullptr;
+                pendingUpdates_.push_back(std::move(upd));
+                freeSlot(it->second.slot);
+                active_.erase(it);
+            }
+        }
+    };
+    auto regenUncovered = [this](const std::unordered_set<uint64_t>& prev,
+                                 const std::unordered_set<uint64_t>& cur) {
+        for (uint64_t p : prev) {
+            if (cur.find(p) != cur.end()) continue;
+            const int cx = static_cast<int>(static_cast<int32_t>(p >> 32));
+            const int cz = static_cast<int>(static_cast<int32_t>(p & 0xFFFFFFFFu));
+            markColumnDirty(cx, cz);
+        }
+    };
+    removeCovered(prevNearCovered_, nearCovered_);
+    regenUncovered(prevNearCovered_, nearCovered_);
+    regenUncovered(prevNearWater_, nearWater_);
+    prevNearCovered_.clear();
+    prevNearWater_.clear();
 }
 
 void FarWorld::update(int pcx, int pcz,
@@ -177,7 +271,7 @@ void FarWorld::update(int pcx, int pcz,
 
         for (const auto& [k, info] : active_) {
             const int dist = std::max(std::abs(k.cx - pcx), std::abs(k.cz - pcz));
-            if (dist > MAX_RADIUS + 2 || dist <= NEAR_RADIUS) {
+            if (dist > MAX_RADIUS + 2) {
                 toRemove.push_back(k);
                 continue;
             }
@@ -200,6 +294,8 @@ void FarWorld::update(int pcx, int pcz,
             }
         }
 
+        rebuildMissingQueue(pcx, pcz, fovDegrees, screenHeight);
+
         for (auto& [k, info] : active_) {
             const int newLod = computeLod(k.cx, k.cz, pcx, pcz, fovDegrees, screenHeight);
             if (newLod >= 0 && newLod != info.lod) {
@@ -207,8 +303,6 @@ void FarWorld::update(int pcx, int pcz,
                 missingQueue_.push_back(k);
             }
         }
-
-        rebuildMissingQueue(pcx, pcz, fovDegrees, screenHeight);
     }
 
     const auto start = std::chrono::steady_clock::now();

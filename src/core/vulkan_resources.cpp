@@ -1288,7 +1288,8 @@ void VulkanRenderer::applyFarChunkUpdates(VkCommandBuffer cmd, const std::vector
             if (allocFarQuadRange(count, offset)) {
                 info.offsetCount.x = offset;
                 info.offsetCount.y = upd.mesh->solidCount;
-                info.offsetCount.z = 0u;
+                info.offsetCount.z = upd.waterSuppressed ? 0u : upd.mesh->waterCount;
+                info.offsetCount.w = upd.waterSuppressed ? 1u : 0u;
                 info.aabbMin = glm::vec4(
                     static_cast<float>(upd.cx * world::CHUNK_SIZE_X),
                     0.0f,

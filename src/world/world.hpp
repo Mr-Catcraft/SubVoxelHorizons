@@ -71,6 +71,10 @@ public:
     gen::Climate climateAt(int wx, int wz) const;
     gen::Biome biomeAt(int wx, int wz) const;
 
+    bool columnLoaded(int cx, int cz) const;
+    bool columnHasWater(int cx, int cz) const;
+    bool columnMeshReady(int cx, int cz) const;
+
 private:
     struct ChunkEntry {
         Chunk chunk;
@@ -145,6 +149,8 @@ private:
     std::unordered_set<ChunkCoord, ChunkCoordHash> columnInFlight_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> activeColumns_;
     std::unordered_map<ChunkCoord, int, ChunkCoordHash> columnChunkCount_;
+    std::unordered_map<ChunkCoord, uint32_t, ChunkCoordHash> columnWaterCount_;
+    std::unordered_map<ChunkCoord, int, ChunkCoordHash> columnMeshedCount_;
     std::priority_queue<ColumnTask, std::vector<ColumnTask>, ColumnTaskCmp> pendingColumnQueue_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> pendingColumnSet_;
 
