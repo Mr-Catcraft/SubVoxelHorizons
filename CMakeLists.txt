@@ -68,6 +68,7 @@ add_executable(SubVoxelHorizons
     src/world/raycast.hpp
     src/world/world.cpp
     src/world/world.hpp
+    src/world/light.hpp
     src/world/thread_pool.hpp
     src/world/far_mesh.hpp
     src/world/far_mesh.cpp

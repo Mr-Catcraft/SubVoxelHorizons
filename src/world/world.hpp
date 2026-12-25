@@ -5,6 +5,7 @@
 #include "world/gen/biome.hpp"
 #include "world/gen/climate.hpp"
 #include "world/gen/terrain_generator.hpp"
+#include "world/light.hpp"
 #include "world/thread_pool.hpp"
 #include "block/voxel_format.hpp"
 
@@ -20,6 +21,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
 #include <glm/glm.hpp>
 
 namespace world {
@@ -48,7 +50,7 @@ public:
     static constexpr uint32_t QUAD_SLOT_CAPACITY = 4096;
     static constexpr int DEFAULT_VIEW_RADIUS = 8;
     static constexpr int UNLOAD_HYSTERESIS = 2;
-    static constexpr int MAX_GEN_PER_FRAME  = 32;
+    static constexpr int MAX_GEN_PER_FRAME = 32;
     static constexpr int MAX_MESH_PER_FRAME = 48;
     static constexpr int MAX_COLUMN_SCANS_PER_FRAME = 16;
 
@@ -59,12 +61,12 @@ public:
 
     bool setBlock(int wx, int wy, int wz, BlockType type, uint8_t flags = FLAG_NONE);
     BlockType getBlock(int wx, int wy, int wz) const;
+    uint16_t getLight(int wx, int wy, int wz) const;
 
     const std::vector<ChunkMeshUpdate>& pendingUpdates() const { return pendingUpdates_; }
     void clearPendingUpdates() { pendingUpdates_.clear(); }
 
     uint32_t slotCapacity() const { return slots_.capacity(); }
-
     size_t totalChunkCount() const;
     size_t totalQuadCount() const { return totalQuads_.load(std::memory_order_relaxed); }
 
@@ -78,6 +80,7 @@ public:
 private:
     struct ChunkEntry {
         Chunk chunk;
+        SkyCover skyCover{};
         std::shared_ptr<ChunkMeshData> mesh;
         uint32_t slotIndex = ChunkSlotAllocator::INVALID_SLOT;
     };
@@ -86,15 +89,18 @@ private:
         ChunkCoord coord;
         int32_t distSq;
     };
+
     struct GenTaskCmp {
         bool operator()(const GenTask& a, const GenTask& b) const {
             return a.distSq > b.distSq;
         }
     };
+
     struct ColumnTask {
         ChunkCoord coord;
         int32_t distSq;
     };
+
     struct ColumnTaskCmp {
         bool operator()(const ColumnTask& a, const ColumnTask& b) const {
             return a.distSq > b.distSq;
@@ -104,11 +110,14 @@ private:
     struct GenResult {
         ChunkCoord coord;
         Chunk chunk;
+        SkyCover skyCover;
     };
+
     struct MeshResult {
         ChunkCoord coord;
         std::shared_ptr<ChunkMeshData> mesh;
     };
+
     struct ColumnResult {
         ChunkCoord coord;
         std::shared_ptr<const ColumnData> data;
@@ -117,22 +126,33 @@ private:
     void drainCompletedColumns();
     void drainCompletedGens();
     void drainCompletedMeshes();
+
     void queueChunkStreaming(const glm::ivec3& newCenter);
+    void reprioritizeQueues();
+    void dispatchMeshJobs();
     void unloadChunk(const ChunkCoord& coord);
+
     void enqueueGenerate(const ChunkCoord& coord, std::shared_ptr<const ColumnData> data);
     void enqueueMesh(const ChunkCoord& coord);
     void enqueueColumnScan(const ChunkCoord& coord, int32_t distSq);
     void activateColumn(const ChunkCoord& coord, const ColumnData& data);
+
     bool columnNeeded(const ChunkCoord& coord) const;
-    void markDirtyAndNeighbors(const ChunkCoord& coord);
+    bool neighborhoodReady(const ChunkCoord& coord) const;
+
+    void markDirtyBox(const glm::ivec3& minBlock, const glm::ivec3& maxBlock, bool urgent);
+
+    int32_t horizontalDistSq(const ChunkCoord& coord) const;
 
     static int floorDiv(int a, int b);
     static int floorMod(int a, int b);
-    void generateChunkTerrain(Chunk& chunk, const ColumnData& data) const;
 
+    void generateChunkTerrain(Chunk& chunk, const ColumnData& data) const;
     uint8_t sampleWorldVoxel(int wx, int wy, int wz) const;
 
     int viewRadius_ = DEFAULT_VIEW_RADIUS;
+    size_t maxMeshInFlight_ = 4;
+
     glm::ivec3 lastStreamCenter_{
         std::numeric_limits<int>::min(),
         std::numeric_limits<int>::min(),
@@ -140,7 +160,6 @@ private:
     };
 
     ChunkSlotAllocator slots_;
-    std::vector<Chunk*> chunkBySlot_;
 
     mutable std::shared_mutex chunksMutex_;
     std::unordered_map<ChunkCoord, ChunkEntry, ChunkCoordHash> chunks_;
@@ -148,9 +167,12 @@ private:
     std::unordered_map<ChunkCoord, std::shared_ptr<const ColumnData>, ChunkCoordHash> columnCache_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> columnInFlight_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> activeColumns_;
+
+    std::unordered_map<ChunkCoord, int, ChunkCoordHash> columnExpectedCount_;
     std::unordered_map<ChunkCoord, int, ChunkCoordHash> columnChunkCount_;
     std::unordered_map<ChunkCoord, uint32_t, ChunkCoordHash> columnWaterCount_;
     std::unordered_map<ChunkCoord, int, ChunkCoordHash> columnMeshedCount_;
+
     std::priority_queue<ColumnTask, std::vector<ColumnTask>, ColumnTaskCmp> pendingColumnQueue_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> pendingColumnSet_;
 
@@ -159,7 +181,9 @@ private:
 
     std::priority_queue<GenTask, std::vector<GenTask>, GenTaskCmp> pendingGenQueue_;
     std::unordered_set<ChunkCoord, ChunkCoordHash> pendingGenSet_;
+
     std::unordered_set<ChunkCoord, ChunkCoordHash> dirtyChunks_;
+    std::unordered_set<ChunkCoord, ChunkCoordHash> urgentChunks_;
 
     std::mutex completionMutex_;
     std::vector<GenResult> completedGens_;
@@ -167,9 +191,7 @@ private:
     std::vector<ColumnResult> completedColumns_;
 
     std::vector<ChunkCoord> scratchUnload_;
-    std::vector<ChunkCoord> scratchRemain_;
     std::vector<ChunkCoord> scratchDirty_;
-
     std::vector<ChunkMeshUpdate> pendingUpdates_;
 
     std::atomic<uint32_t> totalQuads_{0};
