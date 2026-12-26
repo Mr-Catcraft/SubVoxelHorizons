@@ -50,6 +50,11 @@ float NoiseLayer::sample(float x, float z) const {
     return noise_->GetNoise(x, z);
 }
 
+float NoiseLayer::sample3D(float x, float y, float z) const {
+    if (!noise_) return 0.0f;
+    return noise_->GetNoise(x, y, z);
+}
+
 void DomainWarp::configure(uint64_t seed, float frequency, float warpStrength) {
     warpX.configure(seed ^ 0xA1B2C3D4E5F60718ULL, frequency);
     warpZ.configure(seed ^ 0x18273645F6E7D8C9ULL, frequency);

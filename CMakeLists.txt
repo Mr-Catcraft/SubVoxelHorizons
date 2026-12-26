@@ -58,6 +58,8 @@ add_executable(SubVoxelHorizons
     src/core/vulkan_resources.cpp
     src/core/vulkan_render.cpp
 
+    src/core/voxel_volume.hpp
+
     src/world/chunk.cpp
     src/world/chunk.hpp
     src/world/chunk_slot_allocator.cpp

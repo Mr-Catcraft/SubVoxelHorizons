@@ -15,11 +15,21 @@ public:
 
     int heightAt(float x, float z, const Climate& climate) const;
 
-    void getSurfaceBlocks(Biome biome, BlockType& top, BlockType& filler) const;
+    void getSurfaceBlocks(Biome biome, BlockType& top, BlockType& filler, int height = -1) const;
+
+    bool isCave(int wx, int wy, int wz, int surfaceY) const;
 
 private:
     NoiseLayer detailNoise_;
     NoiseLayer midNoise_;
+    NoiseLayer ridgeNoise_;
+    NoiseLayer ridgeDetail_;
+    NoiseLayer mountainMask_;
+    NoiseLayer styleNoise_;
+    NoiseLayer caveA_;
+    NoiseLayer caveB_;
+    NoiseLayer caveCheese_;
+    NoiseLayer caveMask_;
 };
 
 }

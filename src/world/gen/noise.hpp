@@ -21,6 +21,7 @@ public:
     void configureRidged(uint64_t seed, float frequency, int octaves = 4, float lacunarity = 2.0f, float gain = 0.5f);
 
     float sample(float x, float z) const;
+    float sample3D(float x, float y, float z) const;
 
 private:
     FastNoiseLite* noise_ = nullptr;

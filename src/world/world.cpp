@@ -66,7 +66,14 @@ void World::generateChunkTerrain(Chunk& chunk, const ColumnData& data) const {
             const int cidx = lx + CHUNK_SIZE_X * lz;
             const int h = static_cast<int>(data.height[cidx]);
             BlockType topBlock, fillerBlock;
-            terrainGen_->getSurfaceBlocks(static_cast<gen::Biome>(data.biome[cidx]), topBlock, fillerBlock);
+            terrainGen_->getSurfaceBlocks(static_cast<gen::Biome>(data.biome[cidx]), topBlock, fillerBlock, h);
+            const int slope = static_cast<int>(data.slope[cidx]);
+            if (slope >= 3) {
+                topBlock = BlockType::Stone;
+                fillerBlock = BlockType::Stone;
+            } else if (slope >= 2 && topBlock == BlockType::Snow) {
+                topBlock = BlockType::Stone;
+            }
             if (h <= WORLD_SEA_LEVEL) {
                 topBlock = BlockType::Sand;
                 fillerBlock = BlockType::Sand;
@@ -81,7 +88,13 @@ void World::generateChunkTerrain(Chunk& chunk, const ColumnData& data) const {
                 } else if (wy >= h - 3) {
                     v = packVoxel(fillerBlock);
                 } else {
-                    v = packVoxel(BlockType::Stone);
+                    const int wx = chunk.chunkX() * CHUNK_SIZE_X + lx;
+                    const int wz = chunk.chunkZ() * CHUNK_SIZE_Z + lz;
+                    if (terrainGen_->isCave(wx, wy, wz, h)) {
+                        v = packVoxel(BlockType::Air);
+                    } else {
+                        v = packVoxel(BlockType::Stone);
+                    }
                 }
                 blocks[lx + CHUNK_SIZE_X * (lz + CHUNK_SIZE_Z * ly)] = v;
             }
@@ -98,17 +111,39 @@ void World::enqueueColumnScan(const ChunkCoord& coord, int32_t distSq) {
         const int baseZ = coord.z * CHUNK_SIZE_Z;
         int minH = WORLD_MAX_Y;
         int maxH = 0;
+        constexpr int kPad = 1;
+        constexpr int kPadW = CHUNK_SIZE_X + 2 * kPad;
+        constexpr int kPadH = CHUNK_SIZE_Z + 2 * kPad;
+        std::array<int, kPadW * kPadH> hpad{};
+        for (int pz = 0; pz < kPadH; ++pz) {
+            for (int px = 0; px < kPadW; ++px) {
+                const int wx = baseX + px - kPad;
+                const int wz = baseZ + pz - kPad;
+                const float fx = static_cast<float>(wx);
+                const float fz = static_cast<float>(wz);
+                const gen::Climate climate = climate_->sample(fx, fz);
+                const int h = terrainGen_->heightAt(fx, fz, climate);
+                hpad[px + kPadW * pz] = h;
+                if (px >= kPad && px < kPad + CHUNK_SIZE_X &&
+                    pz >= kPad && pz < kPad + CHUNK_SIZE_Z) {
+                    const int lx = px - kPad;
+                    const int lz = pz - kPad;
+                    const int cidx = lx + CHUNK_SIZE_X * lz;
+                    data->height[cidx] = static_cast<uint16_t>(h);
+                    data->biome[cidx] = static_cast<uint8_t>(gen::classifyBiome(climate));
+                    minH = std::min(minH, h);
+                    maxH = std::max(maxH, h);
+                }
+            }
+        }
         for (int lz = 0; lz < CHUNK_SIZE_Z; ++lz) {
             for (int lx = 0; lx < CHUNK_SIZE_X; ++lx) {
-                const float wx = static_cast<float>(baseX + lx);
-                const float wz = static_cast<float>(baseZ + lz);
-                const gen::Climate climate = climate_->sample(wx, wz);
-                const int h = terrainGen_->heightAt(wx, wz, climate);
-                const int cidx = lx + CHUNK_SIZE_X * lz;
-                data->height[cidx] = static_cast<uint16_t>(h);
-                data->biome[cidx] = static_cast<uint8_t>(gen::classifyBiome(climate));
-                minH = std::min(minH, h);
-                maxH = std::max(maxH, h);
+                const int px = lx + kPad;
+                const int pz = lz + kPad;
+                const int dx = std::abs(hpad[(px + 1) + kPadW * pz] - hpad[(px - 1) + kPadW * pz]);
+                const int dz = std::abs(hpad[px + kPadW * (pz + 1)] - hpad[px + kPadW * (pz - 1)]);
+                const int slope = (dx + dz) / 2;
+                data->slope[lx + CHUNK_SIZE_X * lz] = static_cast<uint8_t>(std::min(slope, 255));
             }
         }
         data->minH = minH;

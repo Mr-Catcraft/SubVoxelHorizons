@@ -1,5 +1,7 @@
 #include "world/gen/biome.hpp"
 
+#include <algorithm>
+
 namespace world::gen {
 
 const char* biomeName(Biome b) {
@@ -22,30 +24,38 @@ const char* biomeName(Biome b) {
 }
 
 Biome classifyBiome(const Climate& c) {
+    const float effHumidity = c.humidity - std::max(0.0f, c.continentalness) * 0.45f;
+
     if (c.riverNoise < -0.85f) return Biome::River;
 
     if (c.continentalness < -0.40f) return Biome::DeepOcean;
     if (c.continentalness < -0.15f) return Biome::Ocean;
 
-    if (c.continentalness < -0.05f && c.erosion > 0.2f) return Biome::Beach;
+    const bool cold   = c.temperature < -0.22f;
+    const bool hot    = c.temperature >  0.28f;
+    const bool alpine = c.erosion < -0.40f;
 
-    if (c.erosion < -0.4f) {
-        if (c.temperature < -0.3f) return Biome::SnowyPeaks;
-        if (c.peaksAndValleys > 0.2f) return Biome::Mountains;
+    if (alpine) {
+        if (cold) return Biome::SnowyPeaks;
+        if (c.peaksAndValleys > 0.15f) return Biome::Mountains;
         return Biome::Hills;
     }
 
-    if (c.temperature < -0.3f) {
-        if (c.humidity > 0.2f) return Biome::SnowyPlains;
+    if (c.continentalness < -0.05f && c.erosion > 0.2f) {
+        return cold ? Biome::SnowyPlains : Biome::Beach;
+    }
+
+    if (cold) {
+        if (effHumidity > 0.05f) return Biome::SnowyPlains;
         return Biome::Tundra;
     }
 
-    if (c.temperature > 0.4f) {
-        if (c.humidity < 0.1f) return Biome::Desert;
-        if (c.humidity < 0.5f) return Biome::Savanna;
+    if (hot) {
+        if (effHumidity < -0.10f) return Biome::Desert;
+        if (effHumidity <  0.30f) return Biome::Savanna;
     }
 
-    if (c.humidity > 0.6f && c.erosion > 0.3f) return Biome::Swamp;
+    if (effHumidity > 0.45f && c.erosion > 0.25f) return Biome::Swamp;
 
     return Biome::Plains;
 }
