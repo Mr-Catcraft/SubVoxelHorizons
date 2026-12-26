@@ -1,12 +1,15 @@
 #pragma once
 
 #define GLFW_INCLUDE_VULKAN
+
 #include "app/game_settings.hpp"
+#include "core/voxel_volume.hpp"
 #include "world/far_world.hpp"
 #include "ui/screens/debug_f3_hud.hpp"
 #include "ui/ui_manager.hpp"
 #include "ui/ui_types.hpp"
 #include "world/world.hpp"
+
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
@@ -84,6 +87,7 @@ public:
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
 
     void uploadWorldQuads(const world::World& world);
+
     bool drawFrame(
         const glm::mat4& viewProj,
         const glm::vec3& camPos,
@@ -94,9 +98,11 @@ public:
         const glm::vec4& highlightBlock,
         const world::EntityManager* entities
     );
+
     void waitIdle();
     void onResize(uint32_t width, uint32_t height);
     void applyMsaaSetting(int samples);
+
     std::string gpuName() const;
     VkExtent2D swapchainExtent() const;
     ui::UIManager& uiManager();
@@ -123,7 +129,6 @@ private:
     uint32_t graphicsQueueFamily_ = 0;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue graphicsQueue_ = VK_NULL_HANDLE;
-
     VkSampleCountFlagBits msaaSamples_ = VK_SAMPLE_COUNT_1_BIT;
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
@@ -185,6 +190,7 @@ private:
     VkDescriptorSetLayout worldDescLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool worldDescPool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> worldDescSets_;
+
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline graphicsPipeline_ = VK_NULL_HANDLE;
     VkPipeline waterPipeline_ = VK_NULL_HANDLE;
@@ -242,6 +248,7 @@ private:
         uint32_t offset = 0;
         uint32_t count = 0;
     };
+
     struct RetiredQuadRange {
         uint32_t offset = 0;
         uint32_t count = 0;
@@ -282,6 +289,7 @@ private:
     void* drawCountBufferMapped_ = nullptr;
     VkDeviceSize drawCountFrameBytes_ = 0;
     VkDeviceSize drawCountDataBytes_ = 0;
+
     VkDeviceSize bufferOffsetAlignment_ = 256;
     PFN_vkCmdDrawIndirectCount vkCmdDrawIndirectCount_ = nullptr;
     bool drawIndirectCountSupported_ = false;
@@ -290,14 +298,14 @@ private:
     VkDeviceMemory materialUboMemory_ = VK_NULL_HANDLE;
     void* materialUboMapped_ = nullptr;
 
-    static constexpr uint32_t MAX_FAR_SLOTS = 65536;
+    VoxelVolume voxelVolume_;
+    const world::World* voxelWorld_ = nullptr;
 
+    static constexpr uint32_t MAX_FAR_SLOTS = 65536;
     VkPipeline farPipeline_ = VK_NULL_HANDLE;
     VkPipeline farWaterPipeline_ = VK_NULL_HANDLE;
-
     VkDescriptorPool farWorldDescPool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> farWorldDescSets_;
-
     VkDescriptorPool farComputeDescPool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> farComputeDescSets_;
 
@@ -346,8 +354,8 @@ private:
     uint64_t submitCounter_ = 0;
     glm::mat4 prevViewProj_{1.0f};
     bool hasPrevViewProj_ = false;
-    double lastHudUpdateTime_ = 0.0;
 
+    double lastHudUpdateTime_ = 0.0;
     std::unique_ptr<ui::UiRenderer> uiRenderer_;
     ui::UIManager uiManager_;
 
@@ -365,7 +373,6 @@ private:
     VkSampleCountFlagBits resolveSupportedMsaa(int requestedSamples) const;
     void recreateRenderPassAndPipelines();
     void destroyWorldGraphicsPipelines();
-
     void createSwapchain();
     void createImageViews();
     void createMsaaColorResources();
@@ -428,6 +435,7 @@ private:
     void createPersistentBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory, void** mappedPtr) const;
     void createDeviceLocalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer, VkDeviceMemory& memory) const;
     void copyBuffer(VkBuffer src, VkBuffer dst, VkDeviceSize bytes);
+
     void recordHiZBuild(VkCommandBuffer cmd);
     void recordBloom(VkCommandBuffer cmd);
     void recordPost(VkCommandBuffer cmd, uint32_t imageIndex);

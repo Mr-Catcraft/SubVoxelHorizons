@@ -7,6 +7,7 @@
 namespace core {
 
 namespace {
+
 std::vector<char> readBinaryFile(const std::string& path) {
     std::ifstream file(path, std::ios::ate | std::ios::binary);
     if (!file.is_open()) throw std::runtime_error("Failed to open shader file: " + path);
@@ -16,6 +17,7 @@ std::vector<char> readBinaryFile(const std::string& path) {
     file.read(buffer.data(), static_cast<std::streamsize>(fileSize));
     return buffer;
 }
+
 }
 
 VkShaderModule VulkanRenderer::createShaderModule(const std::vector<char>& code) const {
@@ -44,7 +46,6 @@ void VulkanRenderer::destroyWorldGraphicsPipelines() {
         vkDestroyPipelineLayout(device_, itemPipelineLayout_, nullptr);
         itemPipelineLayout_ = VK_NULL_HANDLE;
     }
-
     if (highlightPipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, highlightPipeline_, nullptr);
         highlightPipeline_ = VK_NULL_HANDLE;
@@ -57,7 +58,6 @@ void VulkanRenderer::destroyWorldGraphicsPipelines() {
         vkDestroyDescriptorSetLayout(device_, highlightDescLayout_, nullptr);
         highlightDescLayout_ = VK_NULL_HANDLE;
     }
-
     if (skyPipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, skyPipeline_, nullptr);
         skyPipeline_ = VK_NULL_HANDLE;
@@ -66,7 +66,6 @@ void VulkanRenderer::destroyWorldGraphicsPipelines() {
         vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr);
         skyPipelineLayout_ = VK_NULL_HANDLE;
     }
-
     if (waterPipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, waterPipeline_, nullptr);
         waterPipeline_ = VK_NULL_HANDLE;
@@ -83,19 +82,21 @@ void VulkanRenderer::destroyWorldGraphicsPipelines() {
 
 void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     if (worldDescLayout_ == VK_NULL_HANDLE) {
-        std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+        std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
         bindings[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        bindings[3] = {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 
         VkDescriptorSetLayoutCreateInfo setLayoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        setLayoutInfo.bindingCount = 3;
+        setLayoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
         setLayoutInfo.pBindings = bindings.data();
         vkCreateDescriptorSetLayout(device_, &setLayoutInfo, nullptr, &worldDescLayout_);
 
         std::array<VkDescriptorPoolSize, 2> poolSizes{};
-        poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * MAX_FRAMES_IN_FLIGHT};
+        poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * MAX_FRAMES_IN_FLIGHT};
         poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, MAX_FRAMES_IN_FLIGHT};
+
         VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT;
         poolInfo.poolSizeCount = 2;
@@ -104,6 +105,7 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
 
         std::vector<VkDescriptorSetLayout> worldLayouts(MAX_FRAMES_IN_FLIGHT, worldDescLayout_);
         worldDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
+
         VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         allocInfo.descriptorPool = worldDescPool_;
         allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
@@ -122,11 +124,13 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+
     VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rast.polygonMode = VK_POLYGON_MODE_FILL;
     rast.lineWidth = 1.0f;
     rast.cullMode = VK_CULL_MODE_BACK_BIT;
     rast.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = msaaSamples_;
 
@@ -184,6 +188,7 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
 
     vkDestroyShaderModule(device_, vertModule, nullptr);
     vkDestroyShaderModule(device_, fragModule, nullptr);
+
     createItemPipeline();
     createFarPipeline();
     createFarWaterPipeline();
@@ -306,6 +311,7 @@ void VulkanRenderer::createFarPipeline() {
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+
     VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rast.polygonMode = VK_POLYGON_MODE_FILL;
     rast.lineWidth = 1.0f;
@@ -363,6 +369,7 @@ void VulkanRenderer::createFarWaterPipeline() {
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+
     VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rast.polygonMode = VK_POLYGON_MODE_FILL;
     rast.lineWidth = 1.0f;
@@ -424,12 +431,14 @@ void VulkanRenderer::createComputeDescriptorsAndPipeline() {
     std::array<VkDescriptorPoolSize, 2> poolSizes{};
     poolSizes[0] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * MAX_FRAMES_IN_FLIGHT};
     poolSizes[1] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MAX_FRAMES_IN_FLIGHT};
+
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT; poolInfo.poolSizeCount = 2; poolInfo.pPoolSizes = poolSizes.data();
     vkCreateDescriptorPool(device_, &poolInfo, nullptr, &computeDescPool_);
 
     std::vector<VkDescriptorSetLayout> computeLayouts(MAX_FRAMES_IN_FLIGHT, computeDescLayout_);
     computeDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
+
     VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocInfo.descriptorPool = computeDescPool_;
     allocInfo.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
@@ -448,6 +457,7 @@ void VulkanRenderer::createComputeDescriptorsAndPipeline() {
     VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     pci.stage = stage; pci.layout = computePipelineLayout_;
     vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pci, nullptr, &computePipeline_);
+
     vkDestroyShaderModule(device_, compModule, nullptr);
 }
 
@@ -535,8 +545,8 @@ void VulkanRenderer::createSkyPipeline() {
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+
     VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rast.polygonMode = VK_POLYGON_MODE_FILL;
     rast.lineWidth = 1.0f;
@@ -592,8 +602,8 @@ void VulkanRenderer::createHighlightPipeline() {
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+
     VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rast.polygonMode = VK_POLYGON_MODE_FILL; rast.lineWidth = 2.0f;
     rast.cullMode = VK_CULL_MODE_NONE; rast.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
@@ -610,7 +620,6 @@ void VulkanRenderer::createHighlightPipeline() {
     cba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     cba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     cba.colorBlendOp = VK_BLEND_OP_ADD;
-
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = 1; cb.pAttachments = &cba;
 
@@ -648,6 +657,7 @@ void VulkanRenderer::createPostPipeline() {
 
         std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, postDescLayout_);
         postDescSets_.resize(MAX_FRAMES_IN_FLIGHT);
+
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = postDescPool_;
         ai.descriptorSetCount = MAX_FRAMES_IN_FLIGHT;
@@ -672,17 +682,22 @@ void VulkanRenderer::createPostPipeline() {
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, nullptr, 1, nullptr};
+
     VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rast.polygonMode = VK_POLYGON_MODE_FILL; rast.lineWidth = 1.0f;
     rast.cullMode = VK_CULL_MODE_NONE; rast.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
     VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     dss.depthTestEnable = VK_FALSE; dss.depthWriteEnable = VK_FALSE;
+
     VkPipelineColorBlendAttachmentState cba{};
     cba.colorWriteMask = 0xF; cba.blendEnable = VK_FALSE;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = 1; cb.pAttachments = &cba;
+
     VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     ds.dynamicStateCount = 2; ds.pDynamicStates = dyn;
@@ -719,7 +734,6 @@ void VulkanRenderer::createBloomPipelines() {
     vkCreateDescriptorPool(device_, &pci, nullptr, &bloomDescPool_);
 
     VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BloomPushConstants)};
-
     VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     plci.setLayoutCount = 1; plci.pSetLayouts = &bloomDescLayout_;
     plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &push;
