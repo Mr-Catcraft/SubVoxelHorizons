@@ -4,12 +4,15 @@
 #include "world/gen/climate.hpp"
 #include "world/gen/terrain_generator.hpp"
 #include "world/gen/biome.hpp"
+#include "world/thread_pool.hpp"
 #include "block/voxel_format.hpp"
 
+#include <array>
 #include <climits>
 #include <cstdint>
+#include <deque>
 #include <memory>
-#include <unordered_map>
+#include <mutex>
 #include <unordered_set>
 #include <vector>
 
@@ -25,9 +28,15 @@ struct FarChunkUpdate {
 
 class FarWorld {
 public:
-    static constexpr int  NEAR_RADIUS       = 6;
-    static constexpr int  MAX_RADIUS        = 128;
-    static constexpr uint32_t MAX_FAR_SLOTS = 65536;
+    static constexpr int NEAR_RADIUS = 6;
+    static constexpr int MAX_RADIUS = 127;
+    static constexpr int GRID_SIZE = 256;
+    static constexpr uint32_t MAX_FAR_SLOTS = GRID_SIZE * GRID_SIZE;
+    static constexpr int LOD_COUNT = 5;
+    static constexpr int MAX_IN_FLIGHT = 256;
+    static constexpr int MAX_APPLY_PER_FRAME = 48;
+    static constexpr int MAX_SCAN_PER_FRAME = 2048;
+    static constexpr uint32_t MAX_SWEEP_PER_FRAME = 4096;
 
     explicit FarWorld(uint64_t seed);
     ~FarWorld();
@@ -47,28 +56,47 @@ public:
 
     const std::vector<FarChunkUpdate>& pendingUpdates() const { return pendingUpdates_; }
     void clearPendingUpdates() { pendingUpdates_.clear(); }
-
-    uint32_t activeColumnCount() const { return static_cast<uint32_t>(active_.size()); }
+    uint32_t activeColumnCount() const { return activeCount_; }
 
 private:
     struct ColumnKey {
         int cx = 0;
         int cz = 0;
-        bool operator==(const ColumnKey& o) const noexcept { return cx == o.cx && cz == o.cz; }
     };
-    struct ColumnKeyHash {
-        size_t operator()(const ColumnKey& k) const noexcept {
-            size_t h = static_cast<size_t>(static_cast<uint32_t>(k.cx)) * 73856093u;
-            h ^= static_cast<size_t>(static_cast<uint32_t>(k.cz)) * 19349663u;
-            return h;
-        }
-    };
-    struct ActiveColumn {
-        uint32_t slot = 0;
-        int lod = 0;
+
+    struct Cell {
+        int cx = 0;
+        int cz = 0;
+        int lod = -1;
+        bool active = false;
+        bool inFlight = false;
         bool waterSuppressed = false;
         bool hasWater = false;
     };
+
+    struct ColumnResult {
+        ColumnKey key;
+        int lod = 0;
+        std::shared_ptr<FarMeshData> mesh;
+    };
+
+    static uint32_t cellIndex(int cx, int cz);
+    static uint64_t packColumn(int cx, int cz);
+
+    void initScanOffsets();
+    void updateLodLimits(float fovDegrees, uint32_t screenHeight);
+    int lodForDistance(float distSq) const;
+    int desiredLod(int cx, int cz, int currentLod) const;
+    bool inRange(int cx, int cz) const;
+    void removeColumn(int cx, int cz);
+    void sweepDistant();
+    void applyCompleted();
+    void dispatchJobs();
+    void scan(size_t& cursor);
+    void consider(int cx, int cz);
+    void submitColumn(int cx, int cz, int lod);
+    std::shared_ptr<FarMeshData> buildColumn(int cx, int cz, int lod) const;
+    void markColumnDirty(int cx, int cz);
 
     std::unique_ptr<gen::ClimateSampler> climate_;
     std::unique_ptr<gen::TerrainGenerator> terrainGen_;
@@ -77,23 +105,27 @@ private:
     int lastPCZ_ = INT_MIN;
     float lastFov_ = 0.0f;
     uint32_t lastScreenH_ = 0;
+    size_t nearCursor_ = 0;
+    size_t cycleCursor_ = 0;
+    uint32_t sweepCursor_ = 0;
+    uint32_t activeCount_ = 0;
+    int inFlightCount_ = 0;
 
-    std::unordered_map<ColumnKey, ActiveColumn, ColumnKeyHash> active_;
+    std::array<float, LOD_COUNT> lodLimits_{};
+    std::vector<Cell> cells_;
+    std::unordered_set<uint64_t> dirty_;
     std::unordered_set<uint64_t> nearCovered_;
     std::unordered_set<uint64_t> nearWater_;
     std::unordered_set<uint64_t> prevNearCovered_;
     std::unordered_set<uint64_t> prevNearWater_;
-    std::vector<uint32_t> freeSlots_;
-    std::vector<ColumnKey> missingQueue_;
+    std::vector<ColumnKey> scanOffsets_;
     std::vector<FarChunkUpdate> pendingUpdates_;
 
-    void initFreeSlots();
-    uint32_t allocSlot();
-    void freeSlot(uint32_t slot);
-    void rebuildMissingQueue(int pcx, int pcz, float fovDegrees, uint32_t screenHeight);
-    void generateColumn(int cx, int cz, int lod);
-    int computeLod(int cx, int cz, int pcx, int pcz, float fovDegrees, uint32_t screenHeight) const;
-    void markColumnDirty(int cx, int cz);
+    std::mutex completionMutex_;
+    std::vector<ColumnResult> completed_;
+    std::deque<ColumnResult> ready_;
+
+    std::unique_ptr<ThreadPool> pool_;
 };
 
 }

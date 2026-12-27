@@ -34,7 +34,7 @@ World::World(int viewRadius): viewRadius_(std::max(1, viewRadius)), slots_(compu
     terrainGen_ = std::make_unique<gen::TerrainGenerator>(12345ULL);
     climate_ = std::make_unique<gen::ClimateSampler>(12345ULL);
     unsigned int hw = std::thread::hardware_concurrency();
-    const size_t workers = hw > 1 ? static_cast<size_t>(hw - 1) : 1;
+    const size_t workers = hw > 3 ? static_cast<size_t>(hw - 3) : 1;
     maxMeshInFlight_ = workers * 4;
     pool_ = std::make_unique<ThreadPool>(workers);
 }
