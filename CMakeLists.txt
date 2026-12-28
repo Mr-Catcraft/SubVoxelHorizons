@@ -66,6 +66,7 @@ add_executable(SubVoxelHorizons
     src/world/chunk_slot_allocator.hpp
     src/world/mesher.cpp
     src/world/mesher.hpp
+    src/world/mesher_impl.hpp
     src/world/raycast.cpp
     src/world/raycast.hpp
     src/world/world.cpp

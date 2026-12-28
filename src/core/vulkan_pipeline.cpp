@@ -153,7 +153,7 @@ void VulkanRenderer::createWorldDescriptorsAndPipeline() {
     VkPipelineDepthStencilStateCreateInfo dssSolid{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     dssSolid.depthTestEnable = VK_TRUE;
     dssSolid.depthWriteEnable = VK_TRUE;
-    dssSolid.depthCompareOp = VK_COMPARE_OP_LESS;
+    dssSolid.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
     cba.blendEnable = VK_FALSE;
     VkPipelineColorBlendStateCreateInfo cbSolid{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, nullptr, 0, VK_FALSE, VK_LOGIC_OP_COPY, 1, &cba};
@@ -557,8 +557,9 @@ void VulkanRenderer::createSkyPipeline() {
     ms.rasterizationSamples = msaaSamples_;
 
     VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    dss.depthTestEnable = VK_FALSE;
+    dss.depthTestEnable = VK_TRUE;
     dss.depthWriteEnable = VK_FALSE;
+    dss.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
     VkPipelineColorBlendAttachmentState cba{};
     cba.colorWriteMask = 0xF;

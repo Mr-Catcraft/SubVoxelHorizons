@@ -195,7 +195,12 @@ private:
     std::vector<ColumnResult> completedColumns_;
 
     std::vector<ChunkCoord> scratchUnload_;
-    std::vector<ChunkCoord> scratchDirty_;
+    struct DirtyTask {
+        ChunkCoord coord;
+        int32_t distSq;
+        bool urgent;
+    };
+    std::vector<DirtyTask> scratchDirtyTasks_;
 
     std::vector<ChunkMeshUpdate> pendingUpdates_;
     std::atomic<uint32_t> totalQuads_{0};

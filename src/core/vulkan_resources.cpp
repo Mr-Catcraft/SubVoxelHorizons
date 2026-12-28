@@ -345,9 +345,13 @@ void VulkanRenderer::applyChunkUpdates(VkCommandBuffer cmd, const std::vector<wo
         chunkInfoCpu_[slot] = info;
     }
 
-    if (!chunkInfoCpu_.empty()) {
+    if (!updates.empty()) {
+        for (auto& d : chunkInfoDirty_) d = true;
+    }
+    if (!chunkInfoCpu_.empty() && chunkInfoDirty_[currentFrame_]) {
         std::memcpy(static_cast<uint8_t*>(chunkInfoSsboMapped_) + currentFrame_ * chunkInfoFrameBytes_,
             chunkInfoCpu_.data(), static_cast<size_t>(chunkInfoDataBytes_));
+        chunkInfoDirty_[currentFrame_] = false;
     }
 
     if (totalBytes > 0 && quadStaging_ != VK_NULL_HANDLE && quadSsbo_ != VK_NULL_HANDLE) {
@@ -442,7 +446,7 @@ void VulkanRenderer::ensureChunkBuffers(uint32_t chunkCount) {
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
         indirectBuffer_, indirectBufferMemory_, &indirectBufferMapped_);
     createPersistentBuffer(countStride * MAX_FRAMES_IN_FLIGHT,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         drawCountBuffer_, drawCountBufferMemory_, &drawCountBufferMapped_);
 
     std::memset(chunkInfoSsboMapped_, 0, static_cast<size_t>(infoStride * MAX_FRAMES_IN_FLIGHT));
@@ -565,7 +569,7 @@ void VulkanRenderer::createBloomResources() {
     {
         uint32_t w = bloomExtent_.width;
         uint32_t h = bloomExtent_.height;
-        while ((w > 1 || h > 1) && bloomMipCount_ < 5) {
+        while ((w > 1 || h > 1) && bloomMipCount_ < 4) {
             w = std::max(1u, w / 2);
             h = std::max(1u, h / 2);
             ++bloomMipCount_;
@@ -974,7 +978,7 @@ void VulkanRenderer::ensureFarResources() {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
             farIndirectBuffer_, farIndirectBufferMemory_, &farIndirectBufferMapped_);
         createPersistentBuffer(countStride * MAX_FRAMES_IN_FLIGHT,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             farDrawCountBuffer_, farDrawCountBufferMemory_, &farDrawCountBufferMapped_);
 
         std::memset(farChunkInfoSsboMapped_, 0, static_cast<size_t>(infoStride * MAX_FRAMES_IN_FLIGHT));

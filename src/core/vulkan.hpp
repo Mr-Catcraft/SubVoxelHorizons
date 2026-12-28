@@ -123,6 +123,8 @@ private:
     bool framebufferResized_ = false;
     std::string gpuName_ = "Unknown GPU";
 
+    static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
+
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
@@ -276,6 +278,7 @@ private:
     VkDeviceSize chunkInfoFrameBytes_ = 0;
     VkDeviceSize chunkInfoDataBytes_ = 0;
     std::vector<world::ChunkGPUInfo> chunkInfoCpu_;
+    std::array<bool, MAX_FRAMES_IN_FLIGHT> chunkInfoDirty_{};
     uint32_t totalChunks_ = 0;
 
     VkBuffer indirectBuffer_ = VK_NULL_HANDLE;
@@ -359,7 +362,6 @@ private:
     std::unique_ptr<ui::UiRenderer> uiRenderer_;
     ui::UIManager uiManager_;
 
-    static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
     std::vector<VkSemaphore> imageAvailableSemaphores_;
     std::vector<VkSemaphore> renderFinishedSemaphores_;
     std::vector<VkFence> inFlightFences_;

@@ -520,24 +520,26 @@ void VulkanRenderer::recordCommandBuffer(
     applyChunkUpdates(cmd, updates);
     applyFarChunkUpdates(cmd, farUpdates);
 
-    if (drawCountBufferMapped_) {
-        std::memset(static_cast<uint8_t*>(drawCountBufferMapped_) + currentFrame_ * drawCountFrameBytes_,
-            0, static_cast<size_t>(drawCountDataBytes_));
+    if (drawCountBuffer_ != VK_NULL_HANDLE) {
+        vkCmdFillBuffer(cmd, drawCountBuffer_,
+            static_cast<VkDeviceSize>(currentFrame_) * drawCountFrameBytes_,
+            drawCountDataBytes_, 0);
     }
-    if (farDrawCountBufferMapped_) {
-        std::memset(static_cast<uint8_t*>(farDrawCountBufferMapped_) + currentFrame_ * farDrawCountFrameBytes_,
-            0, static_cast<size_t>(farDrawCountDataBytes_));
+    if (farDrawCountBuffer_ != VK_NULL_HANDLE) {
+        vkCmdFillBuffer(cmd, farDrawCountBuffer_,
+            static_cast<VkDeviceSize>(currentFrame_) * farDrawCountFrameBytes_,
+            farDrawCountDataBytes_, 0);
     }
 
-    VkMemoryBarrier hostBar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    hostBar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-    hostBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+    VkMemoryBarrier prepBar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    prepBar.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    prepBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
                           | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
     vkCmdPipelineBarrier(cmd,
-        VK_PIPELINE_STAGE_HOST_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
         | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-        0, 1, &hostBar, 0, nullptr, 0, nullptr);
+        0, 1, &prepBar, 0, nullptr, 0, nullptr);
 
     if (totalChunks_ > 0 && computePipeline_ != VK_NULL_HANDLE) {
         CullPushConstants pc{};
@@ -593,10 +595,6 @@ void VulkanRenderer::recordCommandBuffer(
     skyPc.camPos = glm::vec4(camPos, 1.0f);
     skyPc.sunDir = glm::vec4(glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f)), 0.0f);
 
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
-    vkCmdPushConstants(cmd, skyPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc), &skyPc);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
-
     if (totalChunks_ > 0 && quadSsbo_ != VK_NULL_HANDLE) {
         ChunkPushConstants pc{};
         pc.viewProj = viewProj;
@@ -635,11 +633,13 @@ void VulkanRenderer::recordCommandBuffer(
             }
         }
 
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
+        vkCmdPushConstants(cmd, skyPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(skyPc), &skyPc);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+
         if (farWaterPipeline_ != VK_NULL_HANDLE && farIndirectBuffer_ != VK_NULL_HANDLE
             && farDrawCountBuffer_ != VK_NULL_HANDLE && !farWorldDescSets_.empty()) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, farWaterPipeline_);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &farWorldDescSets_[currentFrame_], 0, nullptr);
-            vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
 
             const VkDeviceSize farFrameOffset = static_cast<VkDeviceSize>(currentFrame_) * farIndirectFrameBytes_;
             const VkDeviceSize farWaterOffset = farFrameOffset + static_cast<VkDeviceSize>(MAX_FAR_SLOTS) * sizeof(VkDrawIndirectCommand);
@@ -654,6 +654,7 @@ void VulkanRenderer::recordCommandBuffer(
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, waterPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &worldDescSets_[currentFrame_], 0, nullptr);
+        vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
         if (drawIndirectCountSupported_ && vkCmdDrawIndirectCount_ != nullptr) {
             vkCmdDrawIndirectCount_(cmd, indirectBuffer_, waterOffset, drawCountBuffer_, countOffset + sizeof(uint32_t),
                 totalChunks_, sizeof(VkDrawIndirectCommand));

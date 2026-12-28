@@ -78,6 +78,8 @@ bool sunOccluded(vec3 origin) {
     vec3 invDir = 1.0 / SUN_DIR;
     ivec2 camChunk = ivec2(floor(pc.camPos.xz / 16.0));
     float t = 0.0;
+    int cachedCell = -1;
+    uint cachedHead = 0u;
 
     for (int i = 0; i < MAX_TRACE_STEPS; ++i) {
         ivec3 voxel = base + ivec3(floor(start + SUN_DIR * t));
@@ -92,8 +94,16 @@ bool sunOccluded(vec3 origin) {
 
         ivec3 boxMin = voxel;
         float boxSize = 1.0;
+        uint head;
+        if (cell == cachedCell) {
+            head = cachedHead;
+        } else {
+            head = voxels.data[cell];
+            cachedCell = cell;
+            cachedHead = head;
+        }
 
-        if (voxels.data[cell] == 0u) {
+        if (head == 0u) {
             boxMin = chunk * 16;
             boxSize = 16.0;
         } else {

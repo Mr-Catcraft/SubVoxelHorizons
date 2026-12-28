@@ -19,9 +19,11 @@ uint32_t computeMaxSlots(int viewRadius) {
 }
 
 bool isAllAir(const std::array<uint8_t, CHUNK_VOLUME>& voxels) {
-    return std::all_of(voxels.begin(), voxels.end(), [](uint8_t v) {
-        return unpackBlockType(v) == BlockType::Air;
-    });
+    constexpr uint8_t kTypeMask = 0x3Fu;
+    for (uint8_t v : voxels) {
+        if (v & kTypeMask) return false;
+    }
+    return true;
 }
 
 uint32_t meshQuadCount(const std::shared_ptr<ChunkMeshData>& mesh) {
@@ -212,7 +214,7 @@ void World::enqueueMesh(const ChunkCoord& coord) {
             const int by = coord.y * CHUNK_SIZE_Y;
             const int bz = coord.z * CHUNK_SIZE_Z;
             const LightSnapshot* source = snapshot.get();
-            WorldVoxelSampler sampler = [source, bx, by, bz](int wx, int wy, int wz) -> uint8_t {
+            auto sampler = [source, bx, by, bz](int wx, int wy, int wz) -> uint8_t {
                 const int x = wx - bx + CHUNK_SIZE_X;
                 const int y = wy - by + CHUNK_SIZE_Y;
                 const int z = wz - bz + CHUNK_SIZE_Z;
@@ -225,7 +227,7 @@ void World::enqueueMesh(const ChunkCoord& coord) {
                 const int i = x % CHUNK_SIZE_X + CHUNK_SIZE_X * (z % CHUNK_SIZE_Z + CHUNK_SIZE_Z * (y % CHUNK_SIZE_Y));
                 return source->voxels[k][i];
             };
-            WorldLightSampler lightSampler = [source, bx, by, bz](int wx, int wy, int wz) -> uint16_t {
+            auto lightSampler = [source, bx, by, bz](int wx, int wy, int wz) -> uint16_t {
                 const int x = wx - bx;
                 const int y = wy - by;
                 const int z = wz - bz;
@@ -234,8 +236,7 @@ void World::enqueueMesh(const ChunkCoord& coord) {
                 if (!source->columnPresent[nx + 3 * nz]) return LIGHT_FULL_SKY;
                 return solver.sample(x, y, z);
             };
-            Chunk coordHolder(coord.x, coord.y, coord.z);
-            *result = buildGreedyChunkMesh(coordHolder, sampler, lightSampler);
+            *result = buildGreedyChunkMesh(coord.x, coord.y, coord.z, sampler, lightSampler);
         }
         result->light = light.data;
         result->uniformLight = light.uniform;
@@ -584,24 +585,30 @@ void World::dispatchMeshJobs() {
     if (dirtyChunks_.empty() || inFlightMesh_.size() >= maxMeshInFlight_) return;
     const auto start = std::chrono::steady_clock::now();
     int meshCount = 0;
-    scratchDirty_.assign(dirtyChunks_.begin(), dirtyChunks_.end());
-    std::sort(scratchDirty_.begin(), scratchDirty_.end(), [this](const ChunkCoord& a, const ChunkCoord& b) {
-        const bool au = urgentChunks_.find(a) != urgentChunks_.end();
-        const bool bu = urgentChunks_.find(b) != urgentChunks_.end();
-        if (au != bu) return au;
-        return horizontalDistSq(a) < horizontalDistSq(b);
-    });
-    for (const auto& coord : scratchDirty_) {
+    scratchDirtyTasks_.clear();
+    scratchDirtyTasks_.reserve(dirtyChunks_.size());
+    for (const auto& c : dirtyChunks_) {
+        scratchDirtyTasks_.push_back({
+            c,
+            horizontalDistSq(c),
+            urgentChunks_.find(c) != urgentChunks_.end()
+        });
+    }
+    std::sort(scratchDirtyTasks_.begin(), scratchDirtyTasks_.end(),
+        [](const DirtyTask& a, const DirtyTask& b) {
+            if (a.urgent != b.urgent) return a.urgent;
+            return a.distSq < b.distSq;
+        });
+    for (const auto& task : scratchDirtyTasks_) {
         if (meshCount >= MAX_MESH_PER_FRAME || inFlightMesh_.size() >= maxMeshInFlight_) break;
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - start).count();
         if (meshCount > 0 && elapsed > 900) break;
-        if (inFlightMesh_.find(coord) != inFlightMesh_.end()) continue;
-        const bool urgent = urgentChunks_.find(coord) != urgentChunks_.end();
-        if (!urgent && !neighborhoodReady(coord)) continue;
-        enqueueMesh(coord);
-        dirtyChunks_.erase(coord);
-        urgentChunks_.erase(coord);
+        if (inFlightMesh_.find(task.coord) != inFlightMesh_.end()) continue;
+        if (!task.urgent && !neighborhoodReady(task.coord)) continue;
+        enqueueMesh(task.coord);
+        dirtyChunks_.erase(task.coord);
+        urgentChunks_.erase(task.coord);
         ++meshCount;
     }
 }
