@@ -344,25 +344,27 @@ int main() {
             const int pcx = static_cast<int>(std::floor(player.position.x / static_cast<float>(world::CHUNK_SIZE_X)));
             const int pcz = static_cast<int>(std::floor(player.position.z / static_cast<float>(world::CHUNK_SIZE_Z)));
 
-            farWorld.beginNearUpdate();
-            const int kNear = world::World::DEFAULT_VIEW_RADIUS + world::World::UNLOAD_HYSTERESIS;
-            for (int dz = -kNear; dz <= kNear; ++dz) {
-                for (int dx = -kNear; dx <= kNear; ++dx) {
-                    const int cx = pcx + dx;
-                    const int cz = pcz + dz;
-                    if (world.columnMeshReady(cx, cz) &&
-                        (!farWorld.farColumnHasWater(cx, cz) || world.columnHasWater(cx, cz))) {
-                        farWorld.setNearCovered(cx, cz);
-                    }
-                    if (world.columnHasWater(cx, cz)) {
-                        farWorld.setNearWater(cx, cz);
+            if (settings.enableFarChunks) {
+                farWorld.beginNearUpdate();
+                const int kNear = world.viewRadius() + world::World::UNLOAD_HYSTERESIS;
+                for (int dz = -kNear; dz <= kNear; ++dz) {
+                    for (int dx = -kNear; dx <= kNear; ++dx) {
+                        const int cx = pcx + dx;
+                        const int cz = pcz + dz;
+                        if (world.columnMeshReady(cx, cz) &&
+                            (!farWorld.farColumnHasWater(cx, cz) || world.columnHasWater(cx, cz))) {
+                            farWorld.setNearCovered(cx, cz);
+                        }
+                        if (world.columnHasWater(cx, cz)) {
+                            farWorld.setNearWater(cx, cz);
+                        }
                     }
                 }
-            }
-            farWorld.endNearUpdate();
+                farWorld.endNearUpdate();
 
-            const VkExtent2D farExt = renderer.swapchainExtent();
-            farWorld.update(pcx, pcz, FAR_TIME_BUDGET_MS, settings.fovDegrees, farExt.height);
+                const VkExtent2D farExt = renderer.swapchainExtent();
+                farWorld.update(pcx, pcz, FAR_TIME_BUDGET_MS, settings.fovDegrees, farExt.height);
+            }
 
             const world::RaycastResult hit = ctx.cursorCaptured
                 ? world::raycastWorld(world, player.position, camera.forward(), 8.0f)

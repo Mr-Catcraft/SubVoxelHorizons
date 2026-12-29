@@ -35,7 +35,7 @@ public:
     static constexpr int LOD_COUNT = 5;
     static constexpr int MAX_IN_FLIGHT = 256;
     static constexpr int MAX_APPLY_PER_FRAME = 48;
-    static constexpr int MAX_SCAN_PER_FRAME = 2048;
+    static constexpr int MAX_SCAN_PER_FRAME = 8192;
     static constexpr uint32_t MAX_SWEEP_PER_FRAME = 4096;
 
     explicit FarWorld(uint64_t seed);

@@ -1305,7 +1305,9 @@ void VulkanRenderer::processRetiredFarQuadRanges() {
 }
 
 void VulkanRenderer::applyFarChunkUpdates(VkCommandBuffer cmd, const std::vector<world::FarChunkUpdate>& updates) {
-    if (updates.empty()) return;
+    if (!updates.empty()) {
+        farChunkInfoDirtyMask_ = ~0u;
+    }
 
     VkDeviceSize totalBytes = 0;
     for (const auto& upd : updates) {
@@ -1353,9 +1355,10 @@ void VulkanRenderer::applyFarChunkUpdates(VkCommandBuffer cmd, const std::vector
         farChunkInfoCpu_[slot] = info;
     }
 
-    if (!farChunkInfoCpu_.empty()) {
+    if (!farChunkInfoCpu_.empty() && (farChunkInfoDirtyMask_ & (1u << currentFrame_))) {
         std::memcpy(static_cast<uint8_t*>(farChunkInfoSsboMapped_) + currentFrame_ * farChunkInfoFrameBytes_,
             farChunkInfoCpu_.data(), static_cast<size_t>(farChunkInfoDataBytes_));
+        farChunkInfoDirtyMask_ &= ~(1u << currentFrame_);
     }
 
     if (totalBytes > 0 && farQuadStaging_ != VK_NULL_HANDLE && farQuadSsbo_ != VK_NULL_HANDLE) {

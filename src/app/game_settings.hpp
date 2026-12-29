@@ -28,6 +28,7 @@ struct KeyBinding {
 struct GameSettings {
     int fpsLimit = 0;
     int msaaSamples = 4;
+    bool enableFarChunks = false;
     float brightness = 1.0f;
     float fovDegrees = 65.0f;
 

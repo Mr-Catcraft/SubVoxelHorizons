@@ -93,6 +93,11 @@ void SettingsMenu::rebuildRows() {
                 msaa.kind = RowKind::MsaaCycle;
                 msaa.label = "СГЛАЖИВАНИЕ";
                 rows_.push_back(msaa);
+
+                RowItem farToggle;
+                farToggle.kind = RowKind::FarChunksToggle;
+                farToggle.label = "ДАЛЬНИЕ ЧАНКИ";
+                rows_.push_back(farToggle);
             }
         }
         {
@@ -414,6 +419,8 @@ std::string SettingsMenu::rowValueText(const RowItem& row) const {
             if (settings_.msaaSamples == 2) return "MSAA 2X";
             if (settings_.msaaSamples == 4) return "MSAA 4X";
             return "MSAA " + std::to_string(settings_.msaaSamples) + "X";
+        case RowKind::FarChunksToggle:
+            return settings_.enableFarChunks ? "ВКЛ" : "ВЫКЛ";
         case RowKind::BrightnessSlider:
             std::snprintf(buf, sizeof(buf), "%.0f%%", settings_.brightness * 100.0f);
             return std::string(buf);
@@ -475,6 +482,10 @@ void SettingsMenu::activateFocused() {
             break;
         case RowKind::FpsLimitCycle: cycleFpsLimit(); break;
         case RowKind::MsaaCycle:     cycleMsaa(); break;
+        case RowKind::FarChunksToggle:
+            settings_.enableFarChunks = !settings_.enableFarChunks;
+            dirty_ = true;
+            break;
         case RowKind::KeyRebind:
             listeningAction_ = r.action;
             rebindStartTime_ = globalTime_;
@@ -648,6 +659,11 @@ bool SettingsMenu::onMouseUp(float mx, float my, int button) {
             }
             if (r.kind == RowKind::FpsLimitCycle) { cycleFpsLimit(); return true; }
             if (r.kind == RowKind::MsaaCycle)     { cycleMsaa(); return true; }
+            if (r.kind == RowKind::FarChunksToggle) {
+                settings_.enableFarChunks = !settings_.enableFarChunks;
+                dirty_ = true;
+                return true;
+            }
             if (r.kind == RowKind::KeyRebind) {
                 listeningAction_ = r.action;
                 rebindStartTime_ = globalTime_;

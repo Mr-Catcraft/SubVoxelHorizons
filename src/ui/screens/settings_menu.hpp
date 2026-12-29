@@ -51,6 +51,7 @@ private:
         CategoryHeader,
         FpsLimitCycle,
         MsaaCycle,
+        FarChunksToggle,
         BrightnessSlider,
         FovSlider,
         SensitivitySlider,

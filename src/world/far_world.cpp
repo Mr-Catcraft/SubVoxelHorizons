@@ -65,7 +65,7 @@ int FarWorld::desiredLod(int cx, int cz, int currentLod) const {
     const int target = lodForDistance(distSq);
 
     if (currentLod < 0 || target == currentLod) return target;
-    if (lodForDistance(distSq * 0.81f) == currentLod) return currentLod;
+    if (lodForDistance(distSq * 0.5625f) == currentLod) return currentLod;
     if (lodForDistance(distSq * 1.21f) == currentLod) return currentLod;
     return target;
 }
@@ -111,19 +111,6 @@ std::shared_ptr<FarMeshData> FarWorld::buildColumn(int cx, int cz, int lod) cons
             gridTop[idx] = top;
             gridFill[idx] = fill;
         }
-    }
-
-    if (lod >= 1 && gridRes >= 3) {
-        std::vector<uint16_t> smoothed = gridH;
-        for (int gz = 1; gz < gridRes - 1; ++gz) {
-            for (int gx = 1; gx < gridRes - 1; ++gx) {
-                const size_t i = static_cast<size_t>(gz) * gridRes + gx;
-                float sum = static_cast<float>(gridH[i]) * 2.0f;
-                sum += gridH[i - 1] + gridH[i + 1] + gridH[i - gridRes] + gridH[i + gridRes];
-                smoothed[i] = static_cast<uint16_t>(std::round(sum / 6.0f));
-            }
-        }
-        gridH = std::move(smoothed);
     }
 
     return std::make_shared<FarMeshData>(

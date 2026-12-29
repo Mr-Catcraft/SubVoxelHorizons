@@ -77,6 +77,7 @@ public:
     void clearPendingUpdates() { pendingUpdates_.clear(); }
 
     uint32_t slotCapacity() const { return slots_.capacity(); }
+    int viewRadius() const { return viewRadius_; }
     size_t totalChunkCount() const;
     size_t totalQuadCount() const { return totalQuads_.load(std::memory_order_relaxed); }
 

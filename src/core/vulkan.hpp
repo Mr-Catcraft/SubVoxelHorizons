@@ -333,6 +333,7 @@ private:
     VkDeviceSize farChunkInfoFrameBytes_ = 0;
     VkDeviceSize farChunkInfoDataBytes_ = 0;
     std::vector<world::ChunkGPUInfo> farChunkInfoCpu_;
+    uint32_t farChunkInfoDirtyMask_ = 0;
 
     VkBuffer farIndirectBuffer_ = VK_NULL_HANDLE;
     VkDeviceMemory farIndirectBufferMemory_ = VK_NULL_HANDLE;

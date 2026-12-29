@@ -571,7 +571,9 @@ void VulkanRenderer::recordCommandBuffer(
             0, 1, &bar, 0, nullptr, 0, nullptr);
     }
 
-    recordFarCull(cmd, viewProj, camPos);
+    if (settings_.enableFarChunks) {
+        recordFarCull(cmd, viewProj, camPos);
+    }
 
     std::array<VkClearValue, 2> clearValues{};
     clearValues[0].color = {{0.0f, 0.0f, 0.0f, 1.0f}};
