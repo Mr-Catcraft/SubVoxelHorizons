@@ -16,6 +16,18 @@ enum class EntityType : uint8_t {
     Item,
 };
 
+enum class MovementMode : uint8_t {
+    Normal,
+    Ghost,
+};
+
+struct PlayerInput {
+    glm::vec3 wishDir{0.0f};
+    bool jump = false;
+    bool sprint = false;
+    bool paused = false;
+};
+
 class Entity {
 public:
     virtual ~Entity() = default;
@@ -49,6 +61,16 @@ public:
     Inventory   inventory;
     float health    = 100.0f;
     float maxHealth = 100.0f;
+
+    MovementMode movementMode = MovementMode::Normal;
+    bool onGround = false;
+    bool inWater = false;
+    bool headInWater = false;
+    PlayerInput input;
+
+    static constexpr float EyeHeight   = 1.62f;
+    static constexpr float TotalHeight = 1.80f;
+    static constexpr float HalfWidth   = 0.30f;
 };
 
 }

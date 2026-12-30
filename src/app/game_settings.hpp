@@ -17,6 +17,7 @@ enum class ActionId : size_t {
     BreakBlock,
     PlaceBlock,
     ToggleDebugF3,
+    ToggleFly,
     Count
 };
 
@@ -43,6 +44,7 @@ struct GameSettings {
         KeyBinding{1, GLFW_MOUSE_BUTTON_LEFT},
         KeyBinding{1, GLFW_MOUSE_BUTTON_RIGHT},
         KeyBinding{0, GLFW_KEY_F3},
+        KeyBinding{0, GLFW_KEY_F},
     }};
 };
 
@@ -57,6 +59,7 @@ inline std::string actionLabel(ActionId id) {
         case ActionId::BreakBlock: return "СЛОМАТЬ БЛОК";
         case ActionId::PlaceBlock: return "ПОСТАВИТЬ БЛОК";
         case ActionId::ToggleDebugF3: return "ОТЛАДКА F3";
+        case ActionId::ToggleFly: return "СМЕНИТЬ РЕЖИМ";
         case ActionId::Count:
         default: return "";
     }

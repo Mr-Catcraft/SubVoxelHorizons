@@ -302,6 +302,7 @@ int main() {
 
             app::Camera& camera = player.camera;
 
+            world::PlayerInput input{};
             if (ctx.cursorCaptured) {
                 camera.sensitivity = settings.mouseSensitivity;
                 const float lookAlpha = 1.0f - std::exp(-camera.lookSmoothing * dt);
@@ -322,13 +323,32 @@ int main() {
                 if (isBindingPressed(window, bwd)) moveDir -= flatForward;
                 if (isBindingPressed(window, rgt)) moveDir += flatRight;
                 if (isBindingPressed(window, lft)) moveDir -= flatRight;
-                if (glm::length(moveDir) > 0.0001f) moveDir = glm::normalize(moveDir);
-                const float moveSpeed = camera.maxSpeed * (isBindingPressed(window, spr) ? 1.8f : 1.0f);
-                player.position += moveDir * moveSpeed * dt;
-                if (isBindingPressed(window, jmp)) player.position.y += moveSpeed * dt;
-                if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) player.position.y -= moveSpeed * dt;
+                if (player.movementMode == world::MovementMode::Ghost) {
+                    if (isBindingPressed(window, jmp)) moveDir.y += 1.0f;
+                    if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) moveDir.y -= 1.0f;
+                }
+
+                input.wishDir = moveDir;
+                input.jump = isBindingPressed(window, jmp);
+                input.sprint = isBindingPressed(window, spr);
+                input.paused = false;
             } else {
-                camera.velocity = glm::vec3(0.0f);
+                input.paused = true;
+            }
+            player.input = input;
+
+            {
+                const auto& flyBind = settings.bindings[static_cast<size_t>(app::ActionId::ToggleFly)];
+                static bool prevFlyPressed = false;
+                const bool flyPressed = ctx.cursorCaptured && isBindingPressed(window, flyBind);
+                if (flyPressed && !prevFlyPressed) {
+                    if (player.movementMode == world::MovementMode::Normal) {
+                        player.movementMode = world::MovementMode::Ghost;
+                    } else {
+                        player.movementMode = world::MovementMode::Normal;
+                    }
+                }
+                prevFlyPressed = flyPressed;
             }
 
             const float yawDelta   = camera.yaw   - prevYaw;

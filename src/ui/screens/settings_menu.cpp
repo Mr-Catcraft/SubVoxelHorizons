@@ -183,6 +183,12 @@ void SettingsMenu::rebuildRows() {
                 f3.action = app::ActionId::ToggleDebugF3;
                 f3.label = app::actionLabel(app::ActionId::ToggleDebugF3);
                 rows_.push_back(f3);
+
+                RowItem fly;
+                fly.kind = RowKind::KeyRebind;
+                fly.action = app::ActionId::ToggleFly;
+                fly.label = app::actionLabel(app::ActionId::ToggleFly);
+                rows_.push_back(fly);
             }
         }
     }
