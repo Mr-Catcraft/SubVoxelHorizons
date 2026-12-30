@@ -45,7 +45,7 @@ const int VOLUME_CHUNKS_Y = 24;
 const int VOLUME_CELLS = VOLUME_CHUNKS_XZ * VOLUME_CHUNKS_XZ * VOLUME_CHUNKS_Y;
 const int WRAP_BIAS = VOLUME_CHUNKS_XZ * 65536;
 const int TRACE_CHUNK_RADIUS = 11;
-const int MAX_TRACE_STEPS = 256;
+const int MAX_TRACE_STEPS = 64;
 
 vec4 unpackLight(uint packedLight) {
     return vec4(
@@ -72,21 +72,29 @@ vec3 pixelCenter(uint face) {
     return mix(snapped, vWorldPos, axis) + FACE_NORMAL[face] * 0.01;
 }
 
-bool sunOccluded(vec3 origin) {
+float getShadowCreation(uint type) {
+    if (type == 0u) return 0.0;
+    if (type == 4u) return 0.0;
+    if (type == 6u) return 0.0;
+    return 1.0;
+}
+
+float sunVisibilityAlongRay(vec3 origin, vec3 dir) {
     ivec3 base = ivec3(floor(origin));
     vec3 start = origin - vec3(base);
-    vec3 invDir = 1.0 / SUN_DIR;
+    vec3 invDir = 1.0 / dir;
     ivec2 camChunk = ivec2(floor(pc.camPos.xz / 16.0));
     float t = 0.0;
     int cachedCell = -1;
     uint cachedHead = 0u;
+    float visibility = 1.0;
 
     for (int i = 0; i < MAX_TRACE_STEPS; ++i) {
-        ivec3 voxel = base + ivec3(floor(start + SUN_DIR * t));
-        if (voxel.y < 0 || voxel.y >= VOLUME_CHUNKS_Y * 16) return false;
+        ivec3 voxel = base + ivec3(floor(start + dir * t));
+        if (voxel.y < 0 || voxel.y >= VOLUME_CHUNKS_Y * 16) return visibility;
 
         ivec3 chunk = voxel >> 4;
-        if (any(greaterThan(abs(chunk.xz - camChunk), ivec2(TRACE_CHUNK_RADIUS)))) return false;
+        if (any(greaterThan(abs(chunk.xz - camChunk), ivec2(TRACE_CHUNK_RADIUS)))) return visibility;
 
         int wrappedX = (chunk.x + WRAP_BIAS) % VOLUME_CHUNKS_XZ;
         int wrappedZ = (chunk.z + WRAP_BIAS) % VOLUME_CHUNKS_XZ;
@@ -111,15 +119,28 @@ bool sunOccluded(vec3 origin) {
             int index = local.x + 16 * (local.z + 16 * local.y);
             uint word = voxels.data[VOLUME_CELLS + cell * 1024 + (index >> 2)];
             uint type = (word >> uint((index & 3) * 8)) & 0x3Fu;
-            if (type != 0u && type != 6u) return true;
+            float creation = getShadowCreation(type);
+            visibility *= (1.0 - creation);
+            if (visibility < 0.01) return 0.0;
         }
 
-        vec3 boundary = vec3(boxMin - base) + step(vec3(0.0), SUN_DIR) * boxSize;
+        vec3 boundary = vec3(boxMin - base) + step(vec3(0.0), dir) * boxSize;
         vec3 tExit = (boundary - start) * invDir;
         t = max(t, min(tExit.x, min(tExit.y, tExit.z))) + 0.001;
     }
 
-    return false;
+    return visibility;
+}
+
+float sunVisibility2Tap(vec3 origin, float softness) {
+    vec3 up = abs(SUN_DIR.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 perp = normalize(cross(SUN_DIR, up));
+    vec3 d1 = normalize(SUN_DIR + perp * softness);
+    float v1 = sunVisibilityAlongRay(origin, d1);
+    if (v1 < 0.01) return 0.0;
+    vec3 d2 = normalize(SUN_DIR - perp * softness);
+    float v2 = sunVisibilityAlongRay(origin, d2);
+    return 0.5 * (v1 + v2);
 }
 
 void main() {
@@ -150,17 +171,20 @@ void main() {
         ao = mix(0.55, 1.0, mix(mix(corners.x, corners.y, uv.x), mix(corners.w, corners.z, uv.x), uv.y));
     }
 
-    float sunVisibility = dot(FACE_NORMAL[face], SUN_DIR) > 0.0 ? 1.0 : 0.0;
-    if (nearTerrain && !emissive && sunVisibility > 0.0 && light.a > 0.0) {
-        if (sunOccluded(pixelCenter(face))) sunVisibility = 0.0;
-    }
-
-    vec3 skyLight = (SKY_AMBIENT + SUN_COLOR * sunVisibility) * lightCurve(light.a) * vSunShade;
-
     float blockLevel = max(light.r, max(light.g, light.b));
     vec3 blockLight = blockLevel > 0.0 ? light.rgb / blockLevel * lightCurve(blockLevel) * 1.25 : vec3(0.0);
 
-    vec3 totalLight = MIN_AMBIENT + skyLight + blockLight * (1.0 - 0.6 * clamp(skyLight, 0.0, 1.0));
+    float facing = dot(FACE_NORMAL[face], SUN_DIR) > 0.0 ? 1.0 : 0.0;
+    float sunVisibility = facing;
+    if (nearTerrain && !emissive && facing > 0.0 && light.a > 0.0) {
+        sunVisibility *= sunVisibility2Tap(pixelCenter(face), 0.006);
+    }
+
+    float shadowRemoval = clamp(blockLevel * 1.5, 0.0, 1.0) * facing;
+    sunVisibility = max(sunVisibility, shadowRemoval * 0.95);
+
+    vec3 skyLight = (SKY_AMBIENT + SUN_COLOR * sunVisibility) * lightCurve(light.a) * vSunShade;
+    vec3 totalLight = MIN_AMBIENT + skyLight + blockLight * (1.0 - 0.45 * clamp(skyLight, 0.0, 1.0));
     vec3 shade = emissive ? vec3(2.2) : totalLight * FACE_SHADE[face] * ao;
 
     vec4 finalColor;

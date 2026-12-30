@@ -76,6 +76,21 @@ inline const std::array<BlockLightProps, 256>& lightTable() {
     return table;
 }
 
+inline const std::array<std::array<float, 3>, 8>& albedoTable() {
+    static const std::array<std::array<float, 3>, 8> table = {{
+        {0.00f, 0.00f, 0.00f},
+        {0.28f, 0.78f, 0.32f},
+        {0.55f, 0.36f, 0.20f},
+        {0.52f, 0.54f, 0.58f},
+        {1.00f, 0.86f, 0.42f},
+        {0.86f, 0.80f, 0.55f},
+        {0.20f, 0.40f, 0.75f},
+        {0.95f, 0.95f, 0.98f}
+    }};
+
+    return table;
+}
+
 inline SkyCover computeSkyCover(const std::array<uint8_t, CHUNK_VOLUME>& voxels) {
     const auto& table = lightTable();
     SkyCover cover{};
@@ -118,6 +133,7 @@ public:
         loadVoxels(snapshot);
         solveSky(snapshot);
         solveBlockLight();
+        solveBounce();
         return extractCenter();
     }
 
@@ -239,6 +255,73 @@ private:
 
                 levels_[c][i] = value;
                 buckets_[value].push_back(i);
+            }
+
+            propagate(c);
+        }
+    }
+
+    void solveBounce() {
+        const auto& albedo = albedoTable();
+
+        for (int c = 0; c < 3; ++c) {
+            auto& level = levels_[c];
+            const auto& sky = levels_[LIGHT_SKY_CHANNEL];
+
+            for (int y = 0; y < LIGHT_DIM; ++y) {
+                for (int z = 0; z < LIGHT_DIM; ++z) {
+                    for (int x = 0; x < LIGHT_DIM; ++x) {
+                        const int i = x + LIGHT_DIM * (z + LIGHT_DIM * y);
+                        const BlockType bt = unpackBlockType(voxels_[i]);
+
+                        if (bt == BlockType::Air || bt == BlockType::Water
+                            || bt == BlockType::Glowstone) {
+                            continue;
+                        }
+
+                        int blockSum = 0;
+                        int skySum = 0;
+                        int count = 0;
+
+                        auto tryAdd = [&](int n) {
+                            if (unpackBlockType(voxels_[n]) == BlockType::Air) {
+                                blockSum += level[n];
+                                skySum += sky[n];
+                                ++count;
+                            }
+                        };
+
+                        if (x > 0)              tryAdd(i - 1);
+                        if (x < LIGHT_DIM - 1)  tryAdd(i + 1);
+                        if (z > 0)              tryAdd(i - LIGHT_DIM);
+                        if (z < LIGHT_DIM - 1)  tryAdd(i + LIGHT_DIM);
+                        if (y > 0)              tryAdd(i - LIGHT_AREA);
+                        if (y < LIGHT_DIM - 1)  tryAdd(i + LIGHT_AREA);
+
+                        if (count == 0) {
+                            continue;
+                        }
+
+                        const float alb = albedo[static_cast<size_t>(bt)][c];
+
+                        if (alb <= 0.0f) {
+                            continue;
+                        }
+
+                        const float invCount = 1.0f / static_cast<float>(count);
+                        const float blockBounce = static_cast<float>(blockSum) * invCount * alb * 0.5f;
+                        const float skyBounce = static_cast<float>(skySum) * invCount * alb * 0.3f;
+                        const int value = std::min(MAX_LIGHT, static_cast<int>(blockBounce + skyBounce));
+
+                        if (value > level[i]) {
+                            level[i] = static_cast<uint8_t>(value);
+
+                            if (value > 1) {
+                                buckets_[value].push_back(static_cast<uint32_t>(i));
+                            }
+                        }
+                    }
+                }
             }
 
             propagate(c);
